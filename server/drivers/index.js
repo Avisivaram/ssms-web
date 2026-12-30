@@ -15,6 +15,8 @@ import presto from './presto/index.js';
 import redshift from './redshift/index.js';
 import sqlite from './sqlite/index.js';
 import sqlserver from './sqlserver/index.js';
+import createSpatialOdbcConnector from './sqlserver/spatial-odbc.js';
+import windowsAuthDriver from './sqlserver/windows-auth.js';
 import trino from './trino/index.js';
 import vertica from './vertica/index.js';
 
@@ -46,6 +48,21 @@ export const initDrivers = async () => {
     drivers.unixodbc = await import('./unixodbc/index.cjs').then(
       (module) => module.default
     );
+    if (process.platform === 'win32') {
+      let openConnection;
+      try {
+        const { default: native } = await import('msnodesqlv8');
+        openConnection = createSpatialOdbcConnector(native);
+      } catch (error) {
+        appLog.warn(
+          { err: error },
+          'SQL Server spatial support unavailable; using the generic ODBC connector for Windows Authentication'
+        );
+      }
+      const driver = windowsAuthDriver(drivers.unixodbc, openConnection);
+      validate(driver.id, driver);
+      drivers[driver.id] = driver;
+    }
     appLog.info('Loaded odbc');
   } catch (error) {
     appLog.info('ODBC driver not available');

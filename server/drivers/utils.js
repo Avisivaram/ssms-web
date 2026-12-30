@@ -50,8 +50,8 @@ export function formatSchemaQueryResults(queryResult) {
   // IDs will be full paths of objects
   // `schemaname`, `schemaname.tablename`
   let hasSchema = false;
-  const schemasById = {};
-  const tablesById = {};
+  const schemasById = Object.create(null);
+  const tablesById = Object.create(null);
 
   for (const row of queryResult.rows) {
     // queryResult row casing may not always be consistent with what is specified in query
@@ -75,7 +75,7 @@ export function formatSchemaQueryResults(queryResult) {
     const columnDescription = cleanRow.column_description;
 
     const schemaId = schemaName;
-    const tableId = schemaName ? `${schemaName}.${tableName}` : undefined;
+    const tableId = JSON.stringify([schemaName, tableName]);
 
     // If schema exists and hasn't been added to index yet, add it
     if (schemaId && !schemasById[schemaId]) {
@@ -85,8 +85,18 @@ export function formatSchemaQueryResults(queryResult) {
         description: schemaDescription,
         tables: [],
         // temporary index to make it efficient to add tables
-        tablesById: {},
+        tablesById: Object.create(null),
       };
+    }
+
+    if (schemaId && cleanRow.procedure_name) {
+      const schema = schemasById[schemaId];
+      schema.procedures ??= [];
+      schema.procedures.push(cleanRow.procedure_name);
+    }
+
+    if (!tableName) {
+      continue;
     }
 
     // If table hasn't been captured in index yet, add it
@@ -96,6 +106,9 @@ export function formatSchemaQueryResults(queryResult) {
         description: tableDescription,
         columns: [],
       };
+      if (cleanRow.table_type) {
+        table.tableType = cleanRow.table_type;
+      }
       tablesById[tableId] = table;
 
       // If schema exists and table is not yet there, add it to schema
@@ -113,7 +126,9 @@ export function formatSchemaQueryResults(queryResult) {
       dataType,
     };
 
-    tablesById[tableId].columns.push(column);
+    if (columnName) {
+      tablesById[tableId].columns.push(column);
+    }
   }
 
   // If schema is present, loop over values and remove the tablesById

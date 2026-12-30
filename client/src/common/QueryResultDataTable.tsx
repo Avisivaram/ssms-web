@@ -6,11 +6,11 @@ import {
   MenuPopover,
 } from '@reach/menu-button';
 import React from 'react';
-import { VariableSizeGrid } from 'react-window';
+import { GridChildComponentProps, VariableSizeGrid } from 'react-window';
 import throttle from 'lodash/throttle';
 import Draggable from 'react-draggable';
 import Measure from 'react-measure';
-import { QueryResultFormat, StatementColumn, StatementResults } from '../types';
+import { StatementColumn, StatementResults } from '../types';
 import styles from './QueryResultDataTable.module.css';
 import Modal from './Modal';
 
@@ -67,22 +67,30 @@ const renderValue = (input: any, column: StatementColumn) => {
  * The input must be visible/displayed somewhere, in our case offscreen
  * @param props
  */
-function OffScreenInput({ id, value }: { id: string; value: string }) {
-  return (
-    <textarea
-      id={id}
-      readOnly
-      style={{ position: 'absolute', left: -9999 }}
-      value={value}
-    />
-  );
-}
+const OffScreenInput = React.forwardRef<HTMLTextAreaElement, { value: string }>(
+  function OffScreenInput({ value }, ref) {
+    return (
+      <textarea
+        ref={ref}
+        readOnly
+        style={{ position: 'absolute', left: -9999 }}
+        value={value}
+      />
+    );
+  }
+);
 
 /**
  * MenuItem to query for related input rendered and select and copy its text
  * @param props
  */
-function CopyMenuItem({ id, value }: { id: string; value: string }) {
+function CopyMenuItem({
+  inputRef,
+  value,
+}: {
+  inputRef: React.RefObject<HTMLTextAreaElement>;
+  value: string;
+}) {
   let displayValue = value;
   if (value.length > 30) {
     displayValue = value.substring(0, 30).trim() + '…';
@@ -91,7 +99,7 @@ function CopyMenuItem({ id, value }: { id: string; value: string }) {
   return (
     <MenuItem
       onSelect={() => {
-        const copyText: HTMLInputElement | null = document.querySelector(id);
+        const copyText = inputRef.current;
         if (copyText) {
           copyText.select();
           document.execCommand('copy');
@@ -115,9 +123,10 @@ const bodyStyle: React.CSSProperties = {
 
 const headerCellStyle: React.CSSProperties = {
   lineHeight: '22px',
-  backgroundColor: '#f4f4f4',
+  backgroundColor: 'var(--toolbar-bg-color)',
+  color: 'var(--primary-darkest-color)',
   justifyContent: 'space-between',
-  borderBottom: '1px solid #CCC',
+  borderBottom: 'var(--border)',
   display: 'flex',
   fontWeight: 'bold',
   padding: 4,
@@ -126,22 +135,24 @@ const headerCellStyle: React.CSSProperties = {
 const cellStyle: React.CSSProperties = {
   lineHeight: '22px',
   padding: 4,
-  borderBottom: '1px solid #CCC',
+  borderBottom: 'var(--border)',
   display: 'relative',
   overflowX: 'hidden',
   overflowY: 'hidden',
-  color: 'rgba(0, 0, 0, 0.65)',
-  fontFamily:
-    "'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace",
+  color: 'var(--ink-color)',
+  fontFamily: 'var(--font-code)',
 };
 
 interface QueryResultDataTableProps {
   columns: StatementColumn[];
   rows?: StatementResults;
-  queryResultFormat: QueryResultFormat;
 }
 
+type CellPosition = { rowIndex: number; columnIndex: number };
+type CellSelection = { anchor: CellPosition; end: CellPosition };
+
 interface QueryResultDataTableState {
+  selection: CellSelection | null;
   cellModalVisible: boolean;
   contextTop: number;
   contextLeft: number;
@@ -162,6 +173,7 @@ class QueryResultDataTable extends React.PureComponent<
   QueryResultDataTableState
 > {
   state: QueryResultDataTableState = {
+    selection: null,
     cellModalVisible: false,
     contextTop: 0,
     contextLeft: 0,
@@ -180,6 +192,12 @@ class QueryResultDataTable extends React.PureComponent<
   };
 
   componentDidUpdate = (prevProps: QueryResultDataTableProps) => {
+    if (
+      prevProps.rows !== this.props.rows ||
+      prevProps.columns !== this.props.columns
+    ) {
+      if (this.state.selection) this.setState({ selection: null });
+    }
     const { columns } = this.props;
     const { columnWidths } = this.state;
 
@@ -260,6 +278,92 @@ class QueryResultDataTable extends React.PureComponent<
 
   headerGrid = React.createRef<VariableSizeGrid>();
   bodyGrid = React.createRef<VariableSizeGrid>();
+  copyInput = React.createRef<HTMLTextAreaElement>();
+  cellMenuButton = React.createRef<HTMLButtonElement>();
+  selectionGrid = React.createRef<HTMLDivElement>();
+  draggingSelection = false;
+
+  selectCell = (position: CellPosition, extend: boolean) => {
+    this.setState(({ selection }) => ({
+      selection: {
+        anchor: extend && selection ? selection.anchor : position,
+        end: position,
+      },
+    }));
+  };
+
+  stopSelecting = () => {
+    this.draggingSelection = false;
+  };
+
+  handleSelectionKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.target !== event.currentTarget ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey
+    )
+      return;
+    const { rows, columns } = this.props;
+    if (!rows?.length || !columns.length) return;
+    if (event.key === 'Escape' && this.state.selection) {
+      event.stopPropagation();
+      this.setState({ selection: null });
+      return;
+    }
+
+    const movement = (
+      {
+        ArrowUp: [-1, 0],
+        ArrowDown: [1, 0],
+        ArrowLeft: [0, -1],
+        ArrowRight: [0, 1],
+      } as Record<string, number[]>
+    )[event.key];
+    if (!movement) return;
+    event.preventDefault();
+    const end = this.state.selection?.end;
+    const [rowDelta, columnDelta] = movement;
+    const position = {
+      rowIndex: Math.max(
+        0,
+        Math.min(rows.length - 1, end ? end.rowIndex + rowDelta : 0)
+      ),
+      columnIndex: Math.max(
+        0,
+        Math.min(columns.length - 1, end ? end.columnIndex + columnDelta : 0)
+      ),
+    };
+    this.selectCell(position, event.shiftKey);
+    this.bodyGrid.current?.scrollToItem(position);
+  };
+
+  copySelection = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    const { selection } = this.state;
+    const { rows } = this.props;
+    if (!selection || !rows) return;
+    const { anchor, end } = selection;
+    const top = Math.min(anchor.rowIndex, end.rowIndex);
+    const bottom = Math.max(anchor.rowIndex, end.rowIndex);
+    const left = Math.min(anchor.columnIndex, end.columnIndex);
+    const right = Math.max(anchor.columnIndex, end.columnIndex);
+    const text = rows
+      .slice(top, bottom + 1)
+      .map((row) =>
+        row
+          .slice(left, right + 1)
+          .map((value) => {
+            if (value == null) return 'null';
+            if (typeof value === 'object') return JSON.stringify(value);
+            return String(value);
+          })
+          .join('\t')
+      )
+      .join('\r\n');
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+  };
 
   resizeColumn = ({
     dataKey,
@@ -310,7 +414,7 @@ class QueryResultDataTable extends React.PureComponent<
     if (column) {
       return (
         <div style={Object.assign({}, style, headerCellStyle)}>
-          <div>{column.name}</div>
+          <div>{column.label ?? column.name}</div>
           <Draggable
             axis="x"
             defaultClassName="DragHandle"
@@ -335,11 +439,8 @@ class QueryResultDataTable extends React.PureComponent<
     columnIndex,
     rowIndex,
     style,
-  }: {
-    columnIndex: number;
-    rowIndex: number;
-    style: React.CSSProperties;
-  }) => {
+    data: selection,
+  }: GridChildComponentProps<CellSelection | null>) => {
     const { columns, rows } = this.props;
     const column = columns[columnIndex];
     const finalStyle = Object.assign({}, style, cellStyle);
@@ -347,7 +448,7 @@ class QueryResultDataTable extends React.PureComponent<
     let scrollboxClass = styles.scrollboxOdd;
     let faderClass = styles.faderOdd;
     if (rowIndex % 2 === 0) {
-      finalStyle.backgroundColor = '#fafafa';
+      finalStyle.backgroundColor = 'var(--table-alt-row-bg-color)';
       scrollboxClass = styles.scrollboxEven;
       faderClass = styles.faderEven;
     }
@@ -356,15 +457,37 @@ class QueryResultDataTable extends React.PureComponent<
     // SEE COMMENTS IN QueryResultDataTable.module.css FOR ISSUES IN SHADOW IMPLEMENTATION
     if (column) {
       const value = rows?.[rowIndex]?.[columnIndex];
+      const { anchor, end } = selection ?? {};
+      const selected =
+        anchor &&
+        end &&
+        rowIndex >= Math.min(anchor.rowIndex, end.rowIndex) &&
+        rowIndex <= Math.max(anchor.rowIndex, end.rowIndex) &&
+        columnIndex >= Math.min(anchor.columnIndex, end.columnIndex) &&
+        columnIndex <= Math.max(anchor.columnIndex, end.columnIndex);
       return (
         <pre
           data-is-cell="true"
           data-column-name={column.name}
-          className={scrollboxClass}
+          className={selected ? styles.selectedCell : scrollboxClass}
+          data-cell-selected={selected ? 'true' : undefined}
           style={finalStyle}
+          onMouseDown={(event) => {
+            if (event.button !== 0 || (event.target as Element).closest('a'))
+              return;
+            event.preventDefault();
+            this.selectionGrid.current?.focus({ preventScroll: true });
+            this.draggingSelection = true;
+            this.selectCell({ rowIndex, columnIndex }, event.shiftKey);
+          }}
+          onMouseEnter={(event) => {
+            if (this.draggingSelection && event.buttons & 1) {
+              this.selectCell({ rowIndex, columnIndex }, true);
+            }
+          }}
         >
           {renderValue(value, column)}
-          <div className={faderClass}></div>
+          {!selected && <span className={faderClass} />}
         </pre>
       );
     }
@@ -431,7 +554,7 @@ class QueryResultDataTable extends React.PureComponent<
       });
 
       if (cellCopyValue) {
-        const el = document.getElementById('cell-value-context-menu');
+        const el = this.cellMenuButton.current;
         const clickEvent = document.createEvent('MouseEvents');
         clickEvent.initEvent('mousedown', true, true);
         el?.dispatchEvent(clickEvent);
@@ -448,7 +571,7 @@ class QueryResultDataTable extends React.PureComponent<
   };
 
   render() {
-    const { columns, rows, queryResultFormat } = this.props;
+    const { columns, rows } = this.props;
     const {
       cellModalVisible,
       cellColumnName,
@@ -462,41 +585,6 @@ class QueryResultDataTable extends React.PureComponent<
       const rowCount = rows.length;
       // Add extra column to fill remaining grid width if necessary
       const columnCount = columns.length + 1;
-
-      if (queryResultFormat === 'fullColumns') {
-        return (
-          <div style={{ overflow: 'auto', height: '100%' }}>
-            {rows.map((r, index) => (
-              <pre
-                key={index}
-                style={{
-                  margin: 0,
-                  padding: '10px',
-                  borderBottom:
-                    queryResultFormat === 'fullColumns'
-                      ? cellStyle.borderBottom
-                      : undefined,
-                  background: index % 2 !== 0 ? '#f9f9f9' : undefined,
-                }}
-              >
-                {columns.map(({ name }, index) => {
-                  const maxCharLength = columns.reduce(
-                    (charLength, { name }) => Math.max(name.length, charLength),
-                    0
-                  );
-                  const value = r[index];
-                  return (
-                    <div key={name}>
-                      <strong>{`${name.padStart(maxCharLength)}: `}</strong>
-                      <span>{value}</span>
-                    </div>
-                  );
-                })}
-              </pre>
-            ))}
-          </div>
-        );
-      }
 
       return (
         <Measure bounds onResize={this.handleContainerResize}>
@@ -527,7 +615,7 @@ class QueryResultDataTable extends React.PureComponent<
               />
 
               {/* Input fields for copy-paste value sourcing */}
-              <OffScreenInput id="cell-copy-value" value={cellCopyValue} />
+              <OffScreenInput ref={this.copyInput} value={cellCopyValue} />
 
               <VariableSizeGrid
                 columnCount={columnCount}
@@ -541,19 +629,31 @@ class QueryResultDataTable extends React.PureComponent<
               >
                 {this.HeaderCell}
               </VariableSizeGrid>
-              <VariableSizeGrid
-                style={bodyStyle}
-                columnCount={columnCount}
-                rowCount={rowCount}
-                columnWidth={this.getColumnWidth}
-                rowHeight={this.getRowHeight}
-                width={width}
-                height={height - 30}
-                ref={this.bodyGrid}
-                onScroll={this.handleGridScroll}
+              <div
+                ref={this.selectionGrid}
+                tabIndex={0}
+                role="region"
+                aria-label="Result cells. Use arrow keys to select cells and Shift to extend selection."
+                onKeyDown={this.handleSelectionKeys}
+                onCopy={this.copySelection}
+                onMouseUp={this.stopSelecting}
+                onMouseLeave={this.stopSelecting}
               >
-                {this.Cell}
-              </VariableSizeGrid>
+                <VariableSizeGrid
+                  style={bodyStyle}
+                  columnCount={columnCount}
+                  rowCount={rowCount}
+                  columnWidth={this.getColumnWidth}
+                  rowHeight={this.getRowHeight}
+                  width={width}
+                  height={height - 30}
+                  ref={this.bodyGrid}
+                  onScroll={this.handleGridScroll}
+                  itemData={this.state.selection}
+                >
+                  {this.Cell}
+                </VariableSizeGrid>
+              </div>
 
               {/*
                 This menu is hidden and moves around based on where context-menu click happens
@@ -562,7 +662,7 @@ class QueryResultDataTable extends React.PureComponent<
               */}
               <Menu>
                 <MenuButton
-                  id="cell-value-context-menu"
+                  ref={this.cellMenuButton}
                   style={{
                     visibility: 'hidden',
                     position: 'fixed',
@@ -575,7 +675,10 @@ class QueryResultDataTable extends React.PureComponent<
                 </MenuButton>
                 <MenuPopover style={{ zIndex: 999999 }}>
                   <MenuItems>
-                    <CopyMenuItem id="#cell-copy-value" value={cellCopyValue} />
+                    <CopyMenuItem
+                      inputRef={this.copyInput}
+                      value={cellCopyValue}
+                    />
                     <MenuItem
                       onSelect={() => {
                         this.setState({ cellModalVisible: true });

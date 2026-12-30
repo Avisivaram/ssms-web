@@ -9,15 +9,17 @@ const router = express.Router();
  * @param {Res} res
  */
 function getDrivers(req, res) {
-  const driversArray = Object.keys(drivers).map((id) => {
-    const supportsConnectionClient = Boolean(drivers[id].Client);
-    return {
-      id,
-      name: drivers[id].name,
-      fields: drivers[id].fields,
-      supportsConnectionClient,
-    };
-  });
+  const driversArray = Object.keys(drivers)
+    .filter((id) => req.config.allowsDriver(id))
+    .map((id) => {
+      const supportsConnectionClient = Boolean(drivers[id].Client);
+      return {
+        id,
+        name: drivers[id].name,
+        fields: drivers[id].fields,
+        supportsConnectionClient,
+      };
+    });
   return res.utils.data(driversArray);
 }
 

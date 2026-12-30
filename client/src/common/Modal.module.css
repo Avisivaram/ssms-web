@@ -1,5 +1,8 @@
 .Dialog {
   box-shadow: var(--box-shadow-2);
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  border-radius: var(--radius-panel);
   padding: 0;
 }
 
@@ -13,7 +16,9 @@
   padding: 8px 16px;
   line-height: 1.5;
   align-items: center;
-  background-color: rgba(0, 0, 0, 0.03);
+  color: var(--primary-darkest-color);
+  font-weight: 600;
+  background-color: var(--surface-muted);
 }
 
 .title {

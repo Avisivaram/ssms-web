@@ -42,6 +42,7 @@ describe('api/users', function () {
     assert.equal(user.email, 'user1@test.com');
     assert.equal(user.name, 'user1');
     assert.equal(user.role, 'editor');
+    assert.equal(user.groupName, 'Users');
     assert.equal(user.data.create, true);
     assert.equal(user.disabled, null);
     assert(user.updatedAt);
@@ -56,6 +57,7 @@ describe('api/users', function () {
     const user = body.find((u) => u.email === 'admin@test.com');
     assert.equal(typeof user.id, 'string');
     assert.equal(user.role, 'admin');
+    assert.equal(user.groupName, 'Administrators');
     assert(user.hasOwnProperty('name'));
     assert(user.hasOwnProperty('disabled'));
     assert.equal(typeof user.createdAt, 'string');
@@ -165,6 +167,17 @@ describe('api/users', function () {
       },
       403
     );
+  });
+
+  it('Allows admins, but not editors, to change group tags', async function () {
+    const path = `/api/users/${utils.users.editor.id}`;
+    const updated = await utils.put('admin', path, { groupName: ' Analysts ' });
+    assert.equal(updated.groupName, 'Analysts');
+    assert.equal(updated.role, 'editor');
+    await utils.put('admin', path, { groupName: ' ' }, 400);
+    await utils.put('editor', path, { groupName: 'Administrators' }, 403);
+    const stored = await utils.get('admin', path);
+    assert.equal(stored.groupName, 'Analysts');
   });
 
   it('Requires authentication', function () {

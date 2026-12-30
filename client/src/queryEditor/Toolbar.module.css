@@ -1,0 +1,41 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: var(--border);
+  background: white;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.run {
+  display: flex;
+}
+
+.title {
+  min-width: 0;
+}
+
+.title button {
+  max-width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+@media (max-width: 780px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .title {
+    order: -1;
+    flex-basis: 100%;
+  }
+}

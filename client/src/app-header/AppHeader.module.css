@@ -1,0 +1,26 @@
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  padding: 9px clamp(10px, 2vw, 24px);
+  border-bottom: 2px solid var(--accent-color);
+  color: white;
+  background: var(--brand-grid), var(--brand-glow);
+  background-size: 40px 40px, 40px 40px, auto;
+}
+
+.navigation {
+  display: flex;
+  align-items: center;
+  margin-left: 10px;
+}
+
+@media (max-width: 700px) {
+  .navigation {
+    order: 1;
+    width: 100%;
+    margin: 4px 0 0;
+    overflow-x: auto;
+  }
+}

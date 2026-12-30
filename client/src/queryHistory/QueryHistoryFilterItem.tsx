@@ -44,7 +44,7 @@ const QueryHistoryFilterItem = ({
     contains: { key: 'contains', label: 'Contains' },
   };
   const fields = {
-    userEmail: { label: 'userEmail', operators: [operators.contains] },
+    userEmail: { label: 'User ID', operators: [operators.contains] },
     connectionName: {
       label: 'connectionName',
       operators: [operators.contains],

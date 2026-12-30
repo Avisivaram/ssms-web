@@ -20,17 +20,21 @@
   background-image: 
     /* Shadows */ linear-gradient(
       to right,
-      rgb(250, 250, 250),
-      rgb(250, 250, 250)
+      var(--table-alt-row-bg-color),
+      var(--table-alt-row-bg-color)
     ),
-    linear-gradient(to right, rgb(250, 250, 250), rgb(250, 250, 250)),
+    linear-gradient(
+      to right,
+      var(--table-alt-row-bg-color),
+      var(--table-alt-row-bg-color)
+    ),
     /* Shadow covers */
       linear-gradient(to right, rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0)),
     linear-gradient(to left, rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0));
 
   background-position: left center, right center, left center, right center;
   background-repeat: no-repeat;
-  background-color: rgb(250, 250, 250);
+  background-color: var(--table-alt-row-bg-color);
   background-size: 10px 100%, 10px 100%, 10px 100%, 10px 100%;
 
   /* Opera doesn't support this in the shorthand */
@@ -54,6 +58,14 @@
   background-attachment: local, local, scroll, scroll;
 }
 
+.selectedCell {
+  background-image: linear-gradient(
+    var(--selected-bg-color, #d6e5fa),
+    var(--selected-bg-color, #d6e5fa)
+  );
+  box-shadow: inset 0 0 0 1px var(--primary-color);
+}
+
 .faderEven {
   position: absolute;
   top: 0;
@@ -63,7 +75,7 @@
   background-image: linear-gradient(
     to right,
     rgba(255, 255, 255, 0),
-    rgb(250, 250, 250)
+    var(--table-alt-row-bg-color)
   );
 }
 

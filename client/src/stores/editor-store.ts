@@ -5,7 +5,6 @@ import {
   ChartFields,
   ConnectionClient,
   ConnectionSchema,
-  QueryResultFormat,
   Statement,
   StatementColumn,
 } from '../types';
@@ -18,19 +17,31 @@ export interface SchemaState {
   error?: string;
 }
 
+export interface ProcedureEdit {
+  endpoint: string;
+  database: string;
+  revision?: string;
+  appliedScript?: string;
+  applied?: boolean;
+}
+
 export interface EditorSession {
   id: string;
+  tabNumber: number;
+  isPreview?: boolean;
+  queryStatus?: 'loading' | 'ready' | 'notFound';
+  recoveredQueryText?: string;
   showSchema: boolean;
-  showVisProperties: boolean;
   schemaExpansions: { [conectionId: string]: ExpandedMap };
   connectionId: string;
   connectionClient?: ConnectionClient;
   batchId?: string;
+  procedureEdit?: ProcedureEdit;
   isRunning: boolean;
   isSaving: boolean;
-  isExecutionStarting: boolean;
+  isCancelling: boolean;
   saveError?: string;
-  isDriverAsynchronous: boolean;
+  canCancelQuery: boolean;
   // Editor session takes Query model fields and flattens
   queryId?: string;
   queryName: string;
@@ -53,12 +64,16 @@ export interface EditorSession {
 
 export type EditorStoreState = {
   initialized: boolean;
+  workspaceOwnerId?: string;
+  resumeTabId?: string;
+  groupDefaultConnectionId?: string;
   showQueryModal: boolean;
   mouseOverResultPane: boolean;
   focusedSessionId: string;
+  nextTabNumber: number;
   editorSessions: Record<string, EditorSession>;
+  queuedEditorSessions: EditorSession[];
   batches: Record<string, Batch>;
-  queryResultFormat: QueryResultFormat;
   statements: Record<string, Statement>;
   schemaStates: { [conectionId: string]: SchemaState };
   getFocusedSession: () => EditorSession;
@@ -66,18 +81,30 @@ export type EditorStoreState = {
 };
 
 export const INITIAL_SESSION_ID = 'initial';
+export const MAX_QUERY_TABS = 5;
+export const QUERY_TAB_LIMIT_MESSAGE = `Close a query tab before opening another. Maximum: ${MAX_QUERY_TABS}.`;
+
+export function getOpenQueryTabs(sessions: EditorStoreState['editorSessions']) {
+  return Object.values(sessions).filter((session) => !session.isPreview);
+}
+
+export function useQueryTabLimitReached() {
+  return useEditorStore(
+    (state) => getOpenQueryTabs(state.editorSessions).length >= MAX_QUERY_TABS
+  );
+}
 
 export const INITIAL_SESSION: EditorSession = {
   id: INITIAL_SESSION_ID,
+  tabNumber: 1,
   showSchema: true,
-  showVisProperties: false,
   schemaExpansions: {},
   connectionId: '',
   connectionClient: undefined,
   batchId: undefined,
   isRunning: false,
-  isExecutionStarting: false,
-  isDriverAsynchronous: false,
+  isCancelling: false,
+  canCancelQuery: false,
   isSaving: false,
   saveError: undefined,
   queryId: undefined,
@@ -100,16 +127,20 @@ export const INITIAL_SESSION: EditorSession = {
 
 export const INITIAL_STATE = {
   initialized: false,
+  workspaceOwnerId: undefined,
+  resumeTabId: undefined,
+  groupDefaultConnectionId: undefined,
   showQueryModal: false,
   mouseOverResultPane: false,
   focusedSessionId: INITIAL_SESSION_ID,
+  nextTabNumber: 2,
   editorSessions: {
     [INITIAL_SESSION_ID]: INITIAL_SESSION,
   },
+  queuedEditorSessions: [] as EditorSession[],
   batches: {},
   statements: {},
   schemaStates: {},
-  queryResultFormat: 'column' as QueryResultFormat,
 };
 
 export const useEditorStore = create<EditorStoreState>((set, get) => ({
@@ -195,10 +226,6 @@ export function useSessionConnectionId(): string {
   return useEditorStore((s) => s.getFocusedSession().connectionId);
 }
 
-export function useExecutionStarting(): boolean {
-  return useEditorStore((s) => s.getFocusedSession().isExecutionStarting);
-}
-
 export function useSessionConnectionClient() {
   return useEditorStore((s) => s.getFocusedSession().connectionClient);
 }
@@ -209,10 +236,6 @@ export function useSessionConnectionClientId() {
 
 export function useSessionShowSchema() {
   return useEditorStore((s) => s.getFocusedSession().showSchema);
-}
-
-export function useSessionShowVisProperties() {
-  return useEditorStore((s) => s.getFocusedSession().showVisProperties);
 }
 
 export function useSessionChartType() {
@@ -258,10 +281,6 @@ export function useBatchError() {
     }
     return;
   });
-}
-
-export function useQueryResultFormat() {
-  return useEditorStore((s) => s.queryResultFormat);
 }
 
 export function useSessionRunQueryStartTime() {
@@ -430,8 +449,4 @@ export function useStatementText(statementId?: string) {
     }
     return s.statements[statementId]?.statementText;
   });
-}
-
-export function useSessionAsyncDriver(): boolean {
-  return useEditorStore((s) => s.getFocusedSession().isDriverAsynchronous);
 }

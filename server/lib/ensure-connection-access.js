@@ -8,7 +8,10 @@ import consts from './consts.js';
  * @param {import('./config')} config
  */
 async function ensureConnectionAccess(sequelizeDb, config) {
-  if (config.get('allowConnectionAccessToEveryone')) {
+  if (
+    !config.get('sqlServerOnly') &&
+    config.get('allowConnectionAccessToEveryone')
+  ) {
     const existing = await sequelizeDb.ConnectionAccesses.findOne({
       where: {
         connectionId: consts.EVERY_CONNECTION_ID,

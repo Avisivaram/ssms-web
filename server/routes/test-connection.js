@@ -11,6 +11,9 @@ const router = express.Router();
  * @param {Res} res
  */
 async function testConnection(req, res) {
+  if (!req.config.allowsDriver(req.body.driver)) {
+    return res.utils.error('Only SQL Server connections are enabled');
+  }
   const connectionClient = new ConnectionClient(
     { ...req.body, maxRows: 1 },
     req.user

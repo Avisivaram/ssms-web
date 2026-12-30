@@ -10,6 +10,7 @@ export interface Props extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: string;
   htmlType?: 'button' | 'submit' | 'reset' | undefined;
   menuItems?: ReactNode[];
+  menuLabel?: string;
 }
 
 export type Ref = HTMLButtonElement;
@@ -24,6 +25,7 @@ const Button = React.forwardRef<Ref, Props>(
       disabled,
       className,
       menuItems,
+      menuLabel,
       ...rest
     },
     ref
@@ -67,6 +69,7 @@ const Button = React.forwardRef<Ref, Props>(
         {menuItems && menuItems.length > 0 && (
           <Menu>
             <MenuButton
+              aria-label={menuLabel}
               disabled={disabled}
               className={rightClassNames.join(' ')}
             >

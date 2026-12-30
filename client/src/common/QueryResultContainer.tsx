@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  useQueryResultFormat,
   useSessionQueryError,
   useStatementColumns,
   useStatementRowCount,
@@ -20,14 +19,13 @@ function QueryResultContainer({ statementId }: Props) {
   const columns = useStatementColumns(statementId) || [];
   const rowCount = useStatementRowCount(statementId);
   const status = useStatementStatus(statementId);
-  const queryResultFormat = useQueryResultFormat();
   const queryError = useSessionQueryError();
   const { data, error } = api.useStatementResults(statementId, status);
 
   if (
     status === 'queued' ||
     status === 'started' ||
-    (status === 'finished' && !data)
+    (status === 'finished' && !data && !error)
   ) {
     return <QueryResultRunning />;
   }
@@ -37,10 +35,13 @@ function QueryResultContainer({ statementId }: Props) {
   if (error) {
     return <ErrorBlock>Error getting query results</ErrorBlock>;
   }
+  if (status === 'cancelled') {
+    return <InfoBlock>Query cancelled</InfoBlock>;
+  }
   if (rowCount === undefined) {
     return null;
   }
-  if (status === 'finished' && rowCount === 0) {
+  if (status === 'finished' && rowCount === 0 && columns.length === 0) {
     return (
       <InfoBlock>
         Query finished
@@ -49,13 +50,7 @@ function QueryResultContainer({ statementId }: Props) {
       </InfoBlock>
     );
   }
-  return (
-    <QueryResultDataTable
-      columns={columns}
-      rows={data}
-      queryResultFormat={queryResultFormat}
-    />
-  );
+  return <QueryResultDataTable columns={columns} rows={data} />;
 }
 
 export default React.memo(QueryResultContainer);

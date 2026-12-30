@@ -1,4 +1,5 @@
 import passport from 'passport';
+import { randomUUID } from 'node:crypto';
 import authProxy from './auth-proxy.js';
 import basic from './basic.js';
 import disableAuth from './disable-auth.js';
@@ -8,11 +9,12 @@ import ldap from './ldap.js';
 import local from './local.js';
 import oidc from './oidc.js';
 import saml from './saml.js';
+import { readBrowserTabId } from '../middleware/browser-tab.js';
 
 // The serializeUser/deserializeUser functions apply regardless of the strategy used.
-// Given a user object, extract the id to use for session
+// The per-login key is independent of the signed session cookie.
 passport.serializeUser(function (user, done) {
-  done(null, user.id);
+  done(null, { id: user.id, key: randomUUID() });
 });
 
 // deserializeUser takes the id from the session and turns it into a user object.
@@ -21,18 +23,56 @@ passport.serializeUser(function (user, done) {
 // it can take 3, one of which being the req object
 // https://github.com/jaredhanson/passport/issues/743
 // https://github.com/passport/www.passportjs.org/pull/83/files
-passport.deserializeUser(async function (req, id, done) {
+passport.deserializeUser(async function (req, sessionUser, done) {
   const { models } = req;
   try {
-    const user = await models.users.findOneById(id);
+    const { id, key } = sessionUser;
+    if (typeof id !== 'string' || typeof key !== 'string' || !key) {
+      return done(null, false);
+    }
+    const user = await models.users.findOneById(id, key);
     if (user && !user.disabled) {
-      return done(null, user);
+      const { activeBrowserTab, ...currentUser } = user;
+      req.activeBrowserTab = activeBrowserTab ?? null;
+      return done(null, currentUser);
     }
     done(null, false);
   } catch (error) {
     done(error);
   }
 });
+
+// Passport regenerates and saves the browser session before login completes.
+// Publish its key only after that save succeeds, so a failed login cannot
+// invalidate a previously working session. Stateless strategies skip this.
+export function enforceSingleBrowserSession(req, res, next) {
+  const login = req.logIn;
+  req.login = req.logIn = function (user, options, callback) {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
+    }
+    if (options?.session === false || typeof callback !== 'function') {
+      return login.call(this, user, options, callback);
+    }
+    return login.call(this, user, options, (error) => {
+      if (error) return callback(error);
+      const { id, key } = req.session.passport.user;
+      req.models.users
+        .activateBrowserSession(id, key, readBrowserTabId(req))
+        .then(
+          () => callback(),
+          () => {
+            req.user = null;
+            req.session.destroy(() =>
+              callback(new Error('Could not activate the browser session.'))
+            );
+          }
+        );
+    });
+  };
+  next();
+}
 
 /**
  * Register auth strategies (if configured)

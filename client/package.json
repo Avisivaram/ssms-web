@@ -1,5 +1,5 @@
 {
-  "name": "sqlpad-front-end",
+  "name": "ssms-web-client",
   "version": "7.5.7",
   "private": true,
   "dependencies": {
@@ -48,6 +48,7 @@
     "uuid": "^9.0.0",
     "vite": "^4.1.1",
     "whatwg-fetch": "^3.5.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz",
     "zustand": "^4.3.2"
   },
   "scripts": {

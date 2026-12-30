@@ -33,6 +33,15 @@ export default function (sequelize) {
           isIn: [['admin', 'editor', 'viewer']],
         },
       },
+      groupName: {
+        type: DataTypes.STRING(80),
+        allowNull: false,
+        defaultValue: 'Users',
+        validate: {
+          notEmpty: true,
+          len: [1, 80],
+        },
+      },
       syncAuthRole: {
         type: DataTypes.BOOLEAN,
       },
@@ -48,6 +57,12 @@ export default function (sequelize) {
       passwordResetId: {
         type: DataTypes.UUID,
       },
+      activeBrowserSession: {
+        type: DataTypes.STRING(36),
+      },
+      activeBrowserTab: DataTypes.STRING(36),
+      editorWorkspace: DataTypes.TEXT('long'),
+      editorWorkspaceRevision: { type: DataTypes.INTEGER, defaultValue: 0 },
       data: {
         type: DataTypes.JSON,
       },
@@ -66,6 +81,16 @@ export default function (sequelize) {
     {
       tableName: 'users',
       underscored: true,
+      defaultScope: {
+        attributes: {
+          exclude: [
+            'activeBrowserSession',
+            'activeBrowserTab',
+            'editorWorkspace',
+            'editorWorkspaceRevision',
+          ],
+        },
+      },
     }
   );
 

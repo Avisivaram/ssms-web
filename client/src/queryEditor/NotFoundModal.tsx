@@ -1,7 +1,8 @@
 import React from 'react';
-import ButtonLink from '../common/ButtonLink';
+import Button from '../common/Button';
 import Modal from '../common/Modal';
-import { resetNewQuery } from '../stores/editor-actions';
+import { closeQueryTab } from '../stores/editor-actions';
+import { useEditorStore } from '../stores/editor-store';
 
 export interface Props {
   visible: boolean;
@@ -9,20 +10,26 @@ export interface Props {
 }
 
 function NotFoundModal({ visible, queryId }: Props) {
+  const sessionId = useEditorStore((state) => state.focusedSessionId);
+  const close = () => closeQueryTab(sessionId);
   return (
-    <Modal title="Query not found" width={'400px'} visible={visible}>
+    <Modal
+      title="Query not found"
+      width={'400px'}
+      visible={visible}
+      onClose={close}
+    >
       <p>
         Query ID <code>{queryId}</code> not found. It may have been deleted or
         you may not have access.
       </p>
-      <ButtonLink
+      <Button
         style={{ width: '100%', justifyContent: 'center' }}
         variant="primary"
-        to="/queries/new"
-        onClick={() => resetNewQuery()}
+        onClick={close}
       >
-        Start new query
-      </ButtonLink>
+        Close query tab
+      </Button>
     </Modal>
   );
 }

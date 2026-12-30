@@ -3,6 +3,7 @@ import appLog from '../app-log.js';
 
 import configItems from './config-items.js';
 import validateConnection from '../validate-connection.js';
+import { isValidGroupName } from '../user-group.js';
 
 import {
   getFromCli,
@@ -95,6 +96,14 @@ class Config {
     return this.all[key];
   }
 
+  allowsDriver(driver) {
+    return (
+      !this.get('sqlServerOnly') ||
+      driver === 'sqlserver' ||
+      driver === 'sqlserver-windows'
+    );
+  }
+
   getValidations() {
     const errors = [];
     const warnings = [];
@@ -102,6 +111,18 @@ class Config {
     // By default dbPath will exist as empty string, which is not valid
     if (this.all.dbPath === '') {
       errors.push(getOldConfigWarning());
+    }
+    if (!isValidGroupName(this.all.defaultUserGroup)) {
+      errors.push('SQLPAD_DEFAULT_USER_GROUP must contain 1 to 80 characters.');
+    }
+    if (
+      this.all.backendMssqlWindowsServer &&
+      (process.platform !== 'win32' ||
+        !this.all.backendDatabaseUri.startsWith('mssql://'))
+    ) {
+      errors.push(
+        'SQLPAD_BACKEND_MSSQL_WINDOWS_SERVER requires Windows and an mssql:// backend database URI.'
+      );
     }
 
     const allowedStores = ['redis', 'database', 'file', 'memory'];
@@ -175,6 +196,12 @@ class Config {
           `Environment config SQLPAD_CONNECTIONS__${id}__driver missing`
         );
       } else {
+        if (!this.allowsDriver(driver)) {
+          warnings.push(
+            `Ignoring connection "${id}": only SQL Server connections are enabled`
+          );
+          return;
+        }
         const driverImplementation = drivers[driver];
         if (!driverImplementation) {
           errors.push(
@@ -294,6 +321,9 @@ class Config {
 
     const cleanedConnections = [];
     parsedConnections.forEach((connection) => {
+      if (!this.allowsDriver(connection.driver)) {
+        return;
+      }
       try {
         connection = validateConnection(connection);
         connection.editable = false;

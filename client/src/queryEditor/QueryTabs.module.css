@@ -1,0 +1,94 @@
+.bar,
+.tabs {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.bar {
+  gap: 4px;
+  padding: 8px 16px;
+}
+
+.tabs {
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab,
+.activeTab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  max-width: 240px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+}
+
+.activeTab {
+  background: white;
+  border-color: var(--primary-color-30);
+  box-shadow: inset 0 -2px var(--accent-color);
+}
+
+.label,
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+
+.label {
+  gap: 8px;
+  min-width: 0;
+  padding: 0 10px;
+}
+
+.title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activeTab .label {
+  color: var(--primary-darkest-color);
+  font-weight: 600;
+}
+
+.iconButton {
+  flex: none;
+  justify-content: center;
+  min-width: 30px;
+  padding: 0;
+}
+
+.label:hover,
+.iconButton:not(:disabled):hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.label:focus-visible,
+.iconButton:focus-visible {
+  outline: 2px solid var(--primary-focus);
+  outline-offset: -2px;
+}
+
+.iconButton:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary-color);
+}

@@ -16,7 +16,7 @@
   height: 32px;
   padding: 0 10px;
   font-size: 14px;
-  border-radius: 2px;
+  border-radius: var(--radius-control);
   color: rgba(0, 0, 0, 0.65);
   background-color: #fff;
   border-color: rgb(217, 217, 217);

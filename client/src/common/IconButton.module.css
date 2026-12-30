@@ -13,7 +13,7 @@
   touch-action: manipulation;
   padding: 4px;
   font-size: 14px;
-  border-radius: 2px;
+  border-radius: var(--radius-control);
   color: rgba(0, 0, 0, 0.65);
   background-color: transparent;
   border: none;
@@ -29,7 +29,7 @@
   text-decoration: none;
   outline: none;
   border: 2px solid var(--primary-color);
-  background-color: #f3f3f3;
+  background-color: var(--toolbar-bg-color);
 }
 
 .btn:hover {

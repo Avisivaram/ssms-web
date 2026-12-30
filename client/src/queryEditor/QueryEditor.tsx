@@ -1,88 +1,101 @@
-import React, { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useLayoutEffect } from 'react';
+import { useLocation, useParams } from 'react-router-dom';
 import SplitPane from 'react-split-pane';
 import AppHeader from '../app-header/AppHeader';
+import SpinKitCube from '../common/SpinKitCube';
 import { debouncedResizeChart } from '../common/tauChartRef';
 import SchemaInfoLoader from '../schema/SchemaInfoLoader';
-import { connectConnectionClient, loadQuery } from '../stores/editor-actions';
+import {
+  openQueryRoute,
+  QueryTabLocationState,
+} from '../stores/editor-actions';
+import { useEditorStore } from '../stores/editor-store';
 import useShortcuts from '../utilities/use-shortcuts';
 import DocumentTitle from './DocumentTitle';
 import EditorNavProtection from './EditorNavProtection';
-import EditorPaneRightSidebar from './EditorPaneRightSidebar';
 import EditorPaneSchemaSidebar from './EditorPaneSchemaSidebar';
 import EditorPaneVis from './EditorPaneVis';
 import NotFoundModal from './NotFoundModal';
 import QueryEditorResultPane from './QueryEditorResultPane';
 import QueryEditorSqlEditor from './QueryEditorSqlEditor';
+import QueryTabs from './QueryTabs';
 import QuerySaveModal from './QuerySaveModal';
 import Toolbar from './Toolbar';
 import UnsavedQuerySelector from './UnsavedQuerySelector';
+import styles from './QueryEditor.module.css';
 
 interface Params {
   queryId?: string;
 }
 
 function QueryEditor() {
-  const [showNotFound, setShowNotFound] = useState(false);
-  const { queryId = '' } = useParams<Params>();
+  const { queryId: routeQueryId } = useParams<Params>();
+  const requestedQueryId = routeQueryId === 'new' ? undefined : routeQueryId;
+  const sessionId = useEditorStore((state) => state.focusedSessionId);
+  const queryId =
+    useEditorStore((state) => state.getFocusedSession().queryId) || '';
+  const queryStatus = useEditorStore(
+    (state) => state.getFocusedSession().queryStatus
+  );
+  const { state } = useLocation<QueryTabLocationState | undefined>();
+  const requestedSessionId = state?.queryTabId;
   useShortcuts();
 
-  // On queryId change from URL string, load query as needed.
-  // If queryId does not exist, it is because the route is hitting `/queries/new` which avoids sending a queryId param
-  // In the case of new query, the state is already set.
-  // Either user landed here fresh (new query is set by default)
-  // or they clicked new query button, which resets state on click.
-  // Calling resetNewQuery here should not be necessary.
-  // If query is not found, show the not found modal to inform user and prompt to start new query.
-  useEffect(() => {
-    setShowNotFound(false);
-    if (queryId === '') {
-      connectConnectionClient();
-    } else if (queryId) {
-      loadQuery(queryId).then(({ error, data }) => {
-        if (error || !data) {
-          return setShowNotFound(true);
-        }
-        connectConnectionClient();
-      });
-    }
-  }, [queryId]);
+  useLayoutEffect(() => {
+    openQueryRoute(requestedQueryId, requestedSessionId);
+  }, [requestedQueryId, requestedSessionId]);
 
   return (
-    <div
-      style={{
-        height: '100vh',
-        width: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-      }}
-    >
+    <div className={styles.workspace}>
       <AppHeader />
-      <Toolbar />
-      <div style={{ position: 'relative', flexGrow: 1 }}>
-        <EditorPaneRightSidebar queryId={queryId}>
-          <EditorPaneSchemaSidebar queryId={queryId}>
-            {/* @ts-expect-error SplitPane types are off */}
-            <SplitPane
-              split="horizontal"
-              minSize={100}
-              defaultSize={'60%'}
-              maxSize={-100}
-              onChange={() => debouncedResizeChart(queryId)}
-            >
-              <EditorPaneVis queryId={queryId}>
-                <QueryEditorSqlEditor />
-              </EditorPaneVis>
-              <QueryEditorResultPane />
-            </SplitPane>
-          </EditorPaneSchemaSidebar>
-        </EditorPaneRightSidebar>
+      <QueryTabs />
+      <div
+        role="tabpanel"
+        id="query-editor-panel"
+        aria-labelledby={`query-tab-${sessionId}`}
+        className={styles.panel}
+      >
+        {queryStatus === 'loading' ? (
+          <div
+            className="h-100 w-100 flex-center"
+            role="status"
+            aria-label="Loading query"
+          >
+            <SpinKitCube />
+          </div>
+        ) : (
+          queryStatus !== 'notFound' && (
+            <>
+              <Toolbar />
+              <div className={styles.editor}>
+                <EditorPaneSchemaSidebar queryId={queryId}>
+                  {/* @ts-expect-error SplitPane types are off */}
+                  <SplitPane
+                    split="horizontal"
+                    minSize={100}
+                    defaultSize={'60%'}
+                    maxSize={-100}
+                    onChange={() => debouncedResizeChart(queryId)}
+                  >
+                    <EditorPaneVis queryId={queryId}>
+                      <QueryEditorSqlEditor
+                        key={sessionId}
+                        sessionId={sessionId}
+                      />
+                    </EditorPaneVis>
+                    <QueryEditorResultPane key={sessionId} />
+                  </SplitPane>
+                </EditorPaneSchemaSidebar>
+              </div>
+            </>
+          )
+        )}
       </div>
-      <UnsavedQuerySelector queryId={queryId} />
+      <UnsavedQuerySelector />
       <DocumentTitle queryId={queryId} />
       <SchemaInfoLoader />
       <QuerySaveModal />
-      <NotFoundModal visible={showNotFound} queryId={queryId} />
+      <NotFoundModal visible={queryStatus === 'notFound'} queryId={queryId} />
       <EditorNavProtection />
     </div>
   );

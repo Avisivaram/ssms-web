@@ -16,37 +16,51 @@ import {
   ServiceToken,
   StatementResults,
   User,
+  UserGroup,
   UserSelfUpdate,
 } from '../types';
 import { Links, parseLinkHeader } from '../utilities/parse-link-header';
-import { apiBaseUrl } from './baseUrl';
+import baseUrl, { apiBaseUrl } from './baseUrl';
+import { browserTabChannel, browserTabId } from './browser-tab';
 import swrFetcher from './swr-fetcher';
+
+let browserTabClaimed = false;
+let browserTabAnnounced = false;
+browserTabChannel?.addEventListener('message', () => {
+  void mutate('api/app');
+});
 
 interface FetchResponse<DataT> {
   data?: DataT;
   error?: string;
   links?: Links;
+  status?: number;
 }
 
 async function fetchJson<DataT = any>(
   method: any,
   url: any,
-  body?: any
+  body?: any,
+  contentType = 'application/json',
+  keepalive = false
 ): Promise<FetchResponse<DataT>> {
   const BASE_URL = apiBaseUrl();
   const opts: RequestInit = {
     method: method.toUpperCase(),
     credentials: 'same-origin',
+    keepalive,
     headers: {
       Accept: 'application/json',
-      'Content-Type': 'application/json',
+      'Content-Type': contentType,
       'Cache-Control': 'no-cache',
       Expires: '-1',
       Pragma: 'no-cache',
+      'X-SSMS-Browser-Tab': browserTabId,
     },
   };
   if (body) {
-    opts.body = JSON.stringify(body);
+    opts.body =
+      contentType === 'application/json' ? JSON.stringify(body) : body;
   }
 
   let fetchUrl = BASE_URL + url;
@@ -86,7 +100,10 @@ async function fetchJson<DataT = any>(
     // The body is an error object with a .title at a minimum, possibly .detail and other props
     // To ease transition, we'll convert the error object into an error string for now
     // At some point front-end can be updated to handle error object
-    return { error: json.detail || json.title || '' };
+    if (json.code === 'BROWSER_TAB_REPLACED' && browserTabClaimed) {
+      void mutate('api/app');
+    }
+    return { error: json.detail || json.title || '', status: response.status };
   } catch (error) {
     // An error parsing JSON. This is unexepected, log to console
     // Send a more generic message in response
@@ -98,8 +115,27 @@ async function fetchJson<DataT = any>(
 }
 
 export const api = {
+  importDelimitedData<DataT>(url: string, file: File) {
+    return fetchJson<DataT>(
+      'POST',
+      url,
+      file,
+      'application/vnd.ssms-web.delimited-text'
+    );
+  },
+
   put<DataT = any>(url: any, body: any) {
     return fetchJson<DataT>('PUT', url, body);
+  },
+
+  putEditorWorkspace(body: unknown, keepalive: boolean) {
+    return fetchJson<{ revision: number }>(
+      'PUT',
+      '/api/editor-workspace',
+      body,
+      'application/json',
+      keepalive
+    );
   },
 
   delete(url: any) {
@@ -119,7 +155,9 @@ export const api = {
     return mutate('api/app');
   },
 
-  createBatch(data: Partial<Batch>) {
+  createBatch(
+    data: Partial<Batch> & { downloadRows?: '1000' | 'all' | 'excel' }
+  ) {
     return this.post<Batch>('/api/batches', data);
   },
 
@@ -127,8 +165,8 @@ export const api = {
     return this.get<Batch>(`/api/batches/${batchId}`);
   },
 
-  cancelBatch(batchId: string, putData: any) {
-    return this.put(`/api/batches/${batchId}/cancel`, putData);
+  cancelBatch(batchId: string) {
+    return this.put<Batch>(`/api/batches/${batchId}/cancel`, {});
   },
 
   useBatch(batchId: string) {
@@ -151,10 +189,12 @@ export const api = {
    * @param statementId
    * @param status
    */
-  useStatementResults(statementId?: string, status?: string) {
+  useStatementResults(statementId?: string, status?: string, resultSet = 0) {
     const url =
       statementId && status === 'finished'
-        ? `/api/statements/${statementId}/results`
+        ? `/api/statements/${statementId}/results${
+            resultSet ? `?resultSet=${resultSet}` : ''
+          }`
         : null;
     return useSWR<StatementResults>(url, {
       dedupingInterval: 60000,
@@ -230,12 +270,16 @@ export const api = {
     return useSWR<User[]>('/api/users');
   },
 
-  useConnectionAccesses(includeInactives?: boolean) {
+  useUserGroups(enabled = true) {
+    return useSWR<UserGroup[]>(enabled ? '/api/user-groups' : null);
+  },
+
+  useConnectionAccesses(includeInactives?: boolean, enabled = true) {
     let url = `/api/connection-accesses`;
     if (includeInactives) {
       url = url + '?includeInactives=true';
     }
-    return useSWR<ConnectionAccess[]>(url);
+    return useSWR<ConnectionAccess[]>(enabled ? url : null);
   },
 
   useDrivers() {
@@ -296,16 +340,34 @@ export const api = {
     }
 
     return useSWR<AppInfo>('api/app', {
-      dedupingInterval: 60000,
+      dedupingInterval: 1000,
+      refreshInterval: 10000,
       fetcher: async (url: any) => {
-        const fetched = (await swrFetcher(url)) as AppInfo;
+        let fetched = (await swrFetcher(url)) as AppInfo;
+        const appBaseUrl =
+          import.meta.env.VITE_SPA_BASE_URL_OVERRIDE || fetched.config.baseUrl;
+        baseUrl(appBaseUrl);
+        if (fetched.browserTabState === 'inactive' && !browserTabClaimed) {
+          browserTabClaimed = true;
+          const claim = await fetchJson('POST', '/api/browser-tab');
+          if (claim.error && ![401, 409].includes(claim.status ?? 0)) {
+            browserTabClaimed = false;
+            throw Error(claim.error);
+          }
+          fetched = (await swrFetcher('/api/app')) as AppInfo;
+        }
+        if (fetched.browserTabState === 'active') {
+          browserTabClaimed = true;
+          if (!browserTabAnnounced) browserTabChannel?.postMessage('claimed');
+          browserTabAnnounced = true;
+        } else {
+          browserTabAnnounced = false;
+        }
         return {
           ...fetched,
           config: {
             ...fetched.config,
-            baseUrl:
-              import.meta.env.VITE_SPA_BASE_URL_OVERRIDE ||
-              fetched.config.baseUrl,
+            baseUrl: appBaseUrl,
           },
         };
       },

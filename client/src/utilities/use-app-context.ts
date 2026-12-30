@@ -4,7 +4,7 @@ import { api } from './api';
 function useAppContext() {
   let { data } = api.useAppInfo();
 
-  const { config, currentUser, version } = data || {};
+  const { config, currentUser, version, browserTabState } = data || {};
 
   if (!config) {
     return {};
@@ -12,7 +12,7 @@ function useAppContext() {
 
   baseUrl(config.baseUrl);
 
-  return { config, currentUser, version };
+  return { config, currentUser, version, browserTabState };
 }
 
 export default useAppContext;

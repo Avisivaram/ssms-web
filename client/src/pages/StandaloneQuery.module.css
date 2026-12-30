@@ -1,0 +1,43 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding: clamp(10px, 2vw, 24px);
+  gap: 12px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+}
+
+.title {
+  margin: 0;
+  color: var(--primary-darkest-color);
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  flex: none;
+  margin-left: auto;
+}
+
+.panel {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--border);
+  border-radius: var(--radius-panel);
+  background: white;
+  box-shadow: var(--panel-shadow);
+}

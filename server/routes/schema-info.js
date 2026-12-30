@@ -14,7 +14,7 @@ async function getSchemaInfo(req, res) {
   const { connectionId } = req.params;
   const reload = req.query.reload === 'true';
 
-  const conn = await models.connections.findOneById(connectionId);
+  const conn = await models.getQueryConnection(connectionId, user);
 
   if (!conn) {
     return res.utils.notFound();

@@ -13,6 +13,7 @@ function AboutContent({ version = '' }: Props) {
       <p>
         <strong>Version</strong>: {version}
       </p>
+      <p>Based on SQLPad.</p>
 
       <div
         style={{
@@ -28,7 +29,7 @@ function AboutContent({ version = '' }: Props) {
           rel="noopener noreferrer"
           style={LINK_STYLE}
         >
-          Project page <OpenInNewIcon size={18} />
+          Upstream docs <OpenInNewIcon size={18} />
         </a>
         <a
           href="https://github.com/sqlpad/sqlpad/issues"
@@ -36,7 +37,7 @@ function AboutContent({ version = '' }: Props) {
           rel="noopener noreferrer"
           style={LINK_STYLE}
         >
-          Submit an Issue <OpenInNewIcon size={18} />
+          Upstream issues <OpenInNewIcon size={18} />
         </a>
         <a
           href="https://github.com/sqlpad/sqlpad/blob/master/CHANGELOG.md"
@@ -44,7 +45,7 @@ function AboutContent({ version = '' }: Props) {
           rel="noopener noreferrer"
           style={LINK_STYLE}
         >
-          Changelog <OpenInNewIcon size={18} />
+          Upstream changelog <OpenInNewIcon size={18} />
         </a>
         <a
           href="https://github.com/sqlpad/sqlpad"

@@ -22,7 +22,7 @@
 }
 
 .statementHeaderStatementText {
-  font-family: Monaco, Consolas, 'Andale Mono', 'DejaVu Sans Mono', monospace;
+  font-family: var(--font-code);
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;

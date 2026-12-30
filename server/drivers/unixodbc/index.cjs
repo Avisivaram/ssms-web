@@ -58,11 +58,18 @@ function cleanAndValidateLimitStrategies(limitStrategies) {
  * @param {object} connection
  */
 
-async function runQuery(query, connection) {
-  const client = new Client(connection);
+async function runQuery(
+  query,
+  connection,
+  onMessage,
+  signal,
+  openConnection,
+  capture
+) {
+  const client = new Client(connection, openConnection);
   await client.connect();
   try {
-    const result = await client.runQuery(query);
+    const result = await client.runQuery(query, onMessage, signal, capture);
     await client.disconnect();
     return result;
   } catch (error) {
@@ -76,29 +83,34 @@ async function runQuery(query, connection) {
  * Test connectivity of connection
  * @param {*} connection
  */
-function testConnection(connection) {
+function testConnection(connection, openConnection) {
   const query = "SELECT 'success' AS TestQuery;";
-  return runQuery(query, connection);
+  return runQuery(query, connection, undefined, undefined, openConnection);
 }
 
 /**
  * Get schema for connection
  * @param {*} connection
  */
-async function getSchema(connection) {
+async function getSchema(connection, openConnection) {
   const { formatSchemaQueryResults } = await import('../utils.js');
 
   const schema_sql = connection.schema_sql
     ? connection.schema_sql
     : SCHEMA_SQL_INFORMATION_SCHEMA;
-  return runQuery(schema_sql, connection).then((queryResult) =>
-    formatSchemaQueryResults(queryResult)
-  );
+  return runQuery(
+    schema_sql,
+    connection,
+    undefined,
+    undefined,
+    openConnection
+  ).then(formatSchemaQueryResults);
 }
 
 class Client {
-  constructor(connection) {
+  constructor(connection, openConnection = odbc.connect) {
     this.connection = connection;
+    this.openConnection = openConnection;
     this.client = null;
   }
 
@@ -120,7 +132,7 @@ class Client {
     }
 
     try {
-      this.client = await odbc.connect(cn);
+      this.client = await this.openConnection(cn);
     } catch (error) {
       // unixodb error has additional info about why the error occurred
       // It has an array of objects with messages.
@@ -152,7 +164,7 @@ class Client {
     this.client = null;
   }
 
-  async runQuery(query) {
+  async runQuery(query, onMessage, signal, capture) {
     const { resolvePositiveNumber } = await import(
       '../../lib/resolve-number.js'
     );
@@ -160,7 +172,7 @@ class Client {
     const appLog = await import('../../lib/app-log.js').then(
       (module) => module.default
     );
-    const { limit_strategies } = this.connection;
+    const { limit_strategies, allowUnsupportedLimitSyntax } = this.connection;
 
     // Check to see if a custom maxrows is set, otherwise use default
     const maxRows = resolvePositiveNumber(
@@ -171,11 +183,41 @@ class Client {
     let cleanedQuery = query;
     const strategies = cleanAndValidateLimitStrategies(limit_strategies);
 
-    if (strategies.length) {
-      cleanedQuery = sqlLimiter.limit(query, strategies, maxRows + 1);
+    // Do not limit rows written by SELECT INTO or change the input to a
+    // variable assignment in a declared-variable batch. Cap returned rows below.
+    const useResultSets = onMessage && this.client.queryResultSets;
+    if (capture && !useResultSets) {
+      throw new Error(
+        'CSV downloads require the native SQL Server ODBC connector.'
+      );
+    }
+    if (
+      !useResultSets &&
+      strategies.length &&
+      !/\b(?:INTO|DECLARE)\b/i.test(query)
+    ) {
+      try {
+        cleanedQuery = sqlLimiter.limit(query, strategies, maxRows + 1);
+      } catch (error) {
+        if (!allowUnsupportedLimitSyntax) {
+          throw error;
+        }
+        // Let SQL Server parse syntax the optional TOP rewrite cannot handle.
+        // Submit the original once and still apply the client-side row cap.
+      }
     }
 
     try {
+      if (useResultSets) {
+        const resultSets = await this.client.queryResultSets(
+          query,
+          maxRows || Infinity,
+          onMessage,
+          signal,
+          capture
+        );
+        return { ...(resultSets[0] || { rows: [] }), resultSets };
+      }
       let incomplete = false;
       const queryResult = await this.client.query(cleanedQuery);
 
@@ -280,5 +322,9 @@ module.exports = {
   id,
   name,
   runQuery,
+  supportsDatabaseCatalog: ({ connection_string = '' }) =>
+    /(?:^|;)\s*driver\s*=\s*\{?\s*(?:ODBC Driver \d+ for SQL Server|SQL Server(?: Native Client(?: \d+(?:\.\d+)?)?)?)(?=\s*[};]|\s*$)/i.test(
+      connection_string
+    ),
   testConnection,
 };

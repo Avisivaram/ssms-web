@@ -1,6 +1,11 @@
 import { v4 as uuidv4, v5 as uuidv5 } from 'uuid';
 import consts from './consts.js';
 import drivers from '../drivers/index.js';
+import {
+  DATABASES_SQL,
+  databaseSchemaSql,
+} from '../drivers/sqlserver/catalog.js';
+import { formatSchemaQueryResults } from '../drivers/utils.js';
 import renderConnection from './render-connection.js';
 import appLog from './app-log.js';
 import getColumns from './get-columns.js';
@@ -21,6 +26,10 @@ class ConnectionClient {
   constructor(connection, user) {
     this.id = uuidv4();
     this.connection = renderConnection(connection, user);
+    if (connection.databasePrincipal) {
+      // The authorized database name is data, not a user-templated setting.
+      this.connection.database = connection.database;
+    }
     this.driver = drivers[connection.driver];
 
     if (!this.driver) {
@@ -30,6 +39,7 @@ class ConnectionClient {
     this.user = user;
     this.Client = this.driver.Client;
     this.connectedAt = null;
+    this.activeQueries = 0;
 
     appLog.debug(
       {
@@ -89,8 +99,13 @@ class ConnectionClient {
    * and disconnect if keep alive has not been updated within range of keepAliveTimeoutMs or idleTimeoutSeconds (seconds)
    * @param {number} [keepAliveTimeoutMs] - max amount of time to allow from keep alive ping before closing
    * @param {number} [intervalMs] - interval ms to check keep alive time
+   * @param {Function} [onTimeout] - closes the client and removes it from its owner, if any
    */
-  scheduleCleanupInterval(keepAliveTimeoutMs = 30000, intervalMs = 10000) {
+  scheduleCleanupInterval(
+    keepAliveTimeoutMs = 30000,
+    intervalMs = 10000,
+    onTimeout = () => this.disconnect()
+  ) {
     this.keepAlive();
 
     const ONE_HOUR_SECONDS = 60 * 60;
@@ -99,6 +114,9 @@ class ConnectionClient {
     const idleTimeoutMs = idleTimeoutSeconds * 1000;
 
     this.cleanupInterval = setInterval(() => {
+      if (this.activeQueries) {
+        return;
+      }
       const now = new Date();
       const sinceLastKeepAliveMs = now - this.getLastKeepAliveAt();
       const sinceLastActivityMs = now - this.getLastActivityAt();
@@ -123,7 +141,7 @@ class ConnectionClient {
           },
           msg
         );
-        this.disconnect().catch((error) => appLog.error(error));
+        onTimeout().catch((error) => appLog.error(error));
       }
     }, intervalMs);
   }
@@ -175,7 +193,8 @@ class ConnectionClient {
    * @param {string} query
    * @returns {Promise}
    */
-  async runQuery(query) {
+  async runQuery(query, onMessage, signal, capture) {
+    signal?.throwIfAborted();
     const connection = this.connection;
     const driver = this.driver;
     const user = this.user;
@@ -202,13 +221,27 @@ class ConnectionClient {
       // otherwise use driver.runQuery to run query with fresh one-off connection
       if (this.isConnected()) {
         // uses pre-existing connection to run query, and keeps connection open
-        // lastActivityAt is updated both before and after query (the query could take a while)
-        this.lastActivityAt = new Date();
-        results = await this.client.runQuery(query);
-        this.lastActivityAt = new Date();
+        this.activeQueries++;
+        try {
+          results = await this.client.runQuery(
+            query,
+            onMessage,
+            signal,
+            capture
+          );
+        } finally {
+          this.activeQueries--;
+          this.lastActivityAt = new Date();
+        }
       } else {
         // Opens a new connection to db, runs query, then closes connection
-        results = await driver.runQuery(query, connection);
+        results = await driver.runQuery(
+          query,
+          connection,
+          onMessage,
+          signal,
+          capture
+        );
       }
     } catch (error) {
       // It is logged INFO because it isn't necessarily a server/application error
@@ -239,7 +272,20 @@ class ConnectionClient {
       rows = [];
     }
 
-    const columns = getColumns(rows);
+    const metadata = (result) => {
+      const inferred = getColumns(result.rows);
+      const columnNames = result.columnNames;
+      if (!columnNames) {
+        return inferred;
+      }
+      const columnsByName = new Map(
+        inferred.map((column) => [column.name, column])
+      );
+      return columnNames.map(
+        (name) => columnsByName.get(name) ?? { name, datatype: null }
+      );
+    };
+    const columns = metadata({ ...results, rows });
     const stopTime = new Date();
     const queryRunTime = stopTime - startTime;
 
@@ -247,6 +293,11 @@ class ConnectionClient {
       rows,
       columns,
       incomplete: Boolean(incomplete),
+      additionalResults: results.resultSets?.slice(1).map((result) => ({
+        rows: result.rows,
+        columns: metadata(result),
+        incomplete: Boolean(result.incomplete),
+      })),
     };
 
     appLog.info(
@@ -433,6 +484,32 @@ class ConnectionClient {
       maxRows: 1000000,
     };
     return this.driver.getSchema(connectionMaxed);
+  }
+
+  async getDatabaseCatalog(database) {
+    if (!this.driver.supportsDatabaseCatalog?.(this.connection)) {
+      return { databases: [] };
+    }
+
+    const connection = {
+      ...this.connection,
+      maxRows: 1000000,
+      maxrows_override: undefined,
+      limit_strategies: undefined,
+    };
+    if (connection.databasePrincipal && database === undefined) {
+      return { databases: [connection.database] };
+    }
+    if (database !== undefined) {
+      const result = await this.driver.runQuery(
+        databaseSchemaSql(database),
+        connection
+      );
+      return formatSchemaQueryResults(result);
+    }
+
+    const { rows } = await this.driver.runQuery(DATABASES_SQL, connection);
+    return { databases: rows.map((row) => row.name) };
   }
 
   /**

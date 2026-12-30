@@ -1,4 +1,8 @@
-## This Project is Archived
+# ssms-web
+
+A web query editor for Microsoft SQL Server, based on SQLPad 7.5.7. See the [project handoff](./AGENTS.md) for this checkout's local setup and custom features.
+
+## Upstream SQLPad archive notice
 
 Node and React are unkind to long-lived projects. Libraries and trends are constantly changing. Dependencies will be abandoned.
 
@@ -6,7 +10,7 @@ If you're using this project or interested in it, I recommend forking it, guttin
 
 Most of this codebase is from the 2016-2020 era of JavaScript. To modernize it without breaking things would be a huge time commitment, and I no longer have that time.
 
-# SQLPad
+## About upstream SQLPad
 
 A web app for writing and running SQL queries and visualizing the results. Supports Postgres, MySQL, SQL Server, ClickHouse, Crate, Vertica, Trino, Presto, SAP HANA, Cassandra, Google BigQuery, SQLite, TiDB and many more via [ODBC](https://github.com/sqlpad/sqlpad/wiki/ODBC).
 

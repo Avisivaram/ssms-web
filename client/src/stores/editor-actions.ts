@@ -1,47 +1,60 @@
 import localforage from 'localforage';
 import queryString from 'query-string';
+import { v4 as uuidv4 } from 'uuid';
 import message from '../common/message';
+import { CsvOptions, downloadCsv } from '../utilities/csv-download';
+import downloadExcel from '../utilities/excel-download';
 import {
   ACLRecord,
   AppInfo,
   Batch,
   BatchHistoryItem,
-  ChartFields,
   Connection,
   ConnectionClient,
-  QueryResultFormat,
+  QueryDetail,
 } from '../types';
 import { api } from '../utilities/api';
 import { getHistory } from '../utilities/history';
 import {
+  getLocalQueryText,
   removeLocalQueryText,
   setLocalQueryText,
 } from '../utilities/localQueryText';
 import updateCompletions from '../utilities/updateCompletions';
 import {
   EditorSession,
+  getOpenQueryTabs,
   INITIAL_SESSION,
   INITIAL_STATE,
+  MAX_QUERY_TABS,
+  QUERY_TAB_LIMIT_MESSAGE,
   SchemaState,
   useEditorStore,
 } from './editor-store';
+import {
+  SavedWorkspace,
+  startWorkspaceSaving,
+  stopWorkspaceSaving,
+  Workspace,
+} from './editor-workspace';
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const { getState, setState } = useEditorStore;
+let initializing: { userId: string } | undefined;
+const restoringBatches = new Set<string>();
+const pendingConnections = new Map<
+  string,
+  { connectionId: string; promise: Promise<boolean> }
+>();
 
 function setSession(sessionId: string, update: Partial<EditorSession>) {
   const { editorSessions } = getState();
   const session = getState().getSession(sessionId);
   if (!session) {
-    return setState({
-      editorSessions: {
-        ...editorSessions,
-        [sessionId]: { ...INITIAL_SESSION, ...update },
-      },
-    });
+    return;
   }
   setState({
     editorSessions: {
@@ -49,6 +62,249 @@ function setSession(sessionId: string, update: Partial<EditorSession>) {
       [sessionId]: { ...session, ...update },
     },
   });
+}
+
+function createEditorSession(updates: Partial<EditorSession> = {}) {
+  const { editorSessions, nextTabNumber, groupDefaultConnectionId } =
+    getState();
+  const { connectionId, showSchema } = getState().getFocusedSession();
+  const session: EditorSession = {
+    ...INITIAL_SESSION,
+    connectionId: groupDefaultConnectionId ?? connectionId,
+    showSchema,
+    ...updates,
+    id: uuidv4(),
+    tabNumber: nextTabNumber,
+  };
+  setState({
+    editorSessions: { ...editorSessions, [session.id]: session },
+    nextTabNumber: nextTabNumber + 1,
+  });
+  return session;
+}
+
+function createQuerySession(updates: Partial<EditorSession> = {}) {
+  if (getOpenQueryTabs(getState().editorSessions).length >= MAX_QUERY_TABS) {
+    message.error(QUERY_TAB_LIMIT_MESSAGE);
+    return undefined;
+  }
+  return createEditorSession(updates);
+}
+
+export interface QueryTabLocationState {
+  queryTabId?: string;
+}
+
+function queryTabLocation(session: EditorSession) {
+  return {
+    pathname: `/queries/${
+      session.queryId ? encodeURIComponent(session.queryId) : 'new'
+    }`,
+    state: { queryTabId: session.id },
+  };
+}
+
+function focusSession(sessionId: string) {
+  if (getState().focusedSessionId !== sessionId) {
+    setSession(sessionId, { selectedText: '' });
+    setState({
+      focusedSessionId: sessionId,
+      showQueryModal: false,
+      mouseOverResultPane: false,
+    });
+  }
+}
+
+export function activateQueryTab(sessionId: string) {
+  const session = getState().getSession(sessionId);
+  if (!session || sessionId === getState().focusedSessionId) {
+    return;
+  }
+  getHistory()?.push(queryTabLocation(session));
+}
+
+export function openNewQueryTab() {
+  const session = createQuerySession();
+  if (session) activateQueryTab(session.id);
+}
+
+export function openTableQueryTab(connectionId: string, queryText: string) {
+  const session = createQuerySession({
+    connectionId,
+    queryText,
+    unsavedChanges: true,
+  });
+  if (session) activateQueryTab(session.id);
+}
+
+export async function openProcedureTab(
+  connectionId: string,
+  path: string[],
+  action: 'execute' | 'modify'
+) {
+  const [database, schema, procedure] = path.map(encodeURIComponent);
+  const endpoint = `/api/connections/${encodeURIComponent(
+    connectionId
+  )}/databases/${database}/procedures/${schema}/${procedure}`;
+  const modify = action === 'modify';
+  const procedureEdit = modify ? { endpoint, database: path[0] } : undefined;
+  const session = createQuerySession({
+    queryName: `${modify ? 'Modify' : 'Execute'}: ${path.join('.')}`,
+    queryStatus: 'loading',
+    connectionId: modify ? connectionId : '',
+    procedureEdit,
+    canWrite: !modify,
+  });
+  if (!session) return;
+  activateQueryTab(session.id);
+
+  const { data, error } = await api.get<{
+    script: string;
+    revision?: string;
+    connectionId?: string;
+  }>(modify ? endpoint : `${endpoint}?action=execute`);
+  if (!getState().getSession(session.id)) return;
+
+  if (!data) {
+    const queryError = error || 'Could not load the stored procedure.';
+    setSession(session.id, { queryStatus: 'ready', queryError });
+    if (!modify) message.error(queryError);
+    return;
+  }
+
+  setSession(session.id, {
+    queryStatus: 'ready',
+    connectionId: data.connectionId || connectionId,
+    queryText: data.script,
+    unsavedChanges: !modify,
+    procedureEdit: procedureEdit && {
+      ...procedureEdit,
+      revision: data.revision,
+      appliedScript: data.script,
+    },
+  });
+}
+
+export function openQueryRoute(queryId?: string, sessionId?: string) {
+  const { editorSessions, getSession, getFocusedSession, resumeTabId } =
+    getState();
+  const history = getHistory();
+  const resume =
+    !queryId && !sessionId && !history?.location.search && resumeTabId
+      ? getSession(resumeTabId)
+      : undefined;
+  if (resumeTabId) setState({ resumeTabId: undefined });
+  const requested = sessionId ? getSession(sessionId) : undefined;
+  const current = getFocusedSession();
+  const existing = Object.values(editorSessions).find(
+    (session) => !session.isPreview && session.queryId === queryId
+  );
+  const session =
+    (requested &&
+    !requested.isPreview &&
+    (!queryId || requested.queryId === queryId)
+      ? requested
+      : undefined) ||
+    resume ||
+    (!queryId && !current.isPreview && !current.queryId
+      ? current
+      : undefined) ||
+    existing ||
+    createQuerySession({ queryId }) ||
+    (current.isPreview ? getOpenQueryTabs(editorSessions)[0] : current);
+
+  focusSession(session.id);
+  const target = queryTabLocation(session);
+  if (history && (sessionId !== session.id || queryId !== session.queryId)) {
+    history.replace({
+      ...history.location,
+      ...target,
+    });
+  }
+  if (session.queryId && !session.queryStatus) {
+    void loadQuery(session.queryId, session.id, true).then(({ data }) => {
+      if (data) {
+        void connectConnectionClient(session.id);
+      }
+    });
+  } else if (!session.queryId || session.queryStatus === 'ready') {
+    void connectConnectionClient(session.id);
+    if (session.batchId && !getState().batches[session.batchId]) {
+      void restoreTabBatch(session.id, session.batchId);
+    }
+  }
+}
+
+function removeSession(sessionId: string, nextSessionId: string) {
+  const { editorSessions, focusedSessionId, queuedEditorSessions } = getState();
+  const session = editorSessions[sessionId];
+  if (!session) {
+    return;
+  }
+  pendingConnections.delete(sessionId);
+  cleanupConnectionClient(session.connectionClient);
+  const remaining = { ...editorSessions };
+  delete remaining[sessionId];
+  const [queued, ...rest] = queuedEditorSessions;
+  const reopenQueuedTab = !session.isPreview && queued;
+  if (reopenQueuedTab) remaining[queued.id] = queued;
+  if (sessionId === focusedSessionId) {
+    remaining[nextSessionId] = {
+      ...remaining[nextSessionId],
+      selectedText: '',
+    };
+  }
+  setState({
+    editorSessions: remaining,
+    ...(reopenQueuedTab && { queuedEditorSessions: rest }),
+    ...(sessionId === focusedSessionId
+      ? {
+          focusedSessionId: nextSessionId,
+          showQueryModal: false,
+          mouseOverResultPane: false,
+        }
+      : {}),
+  });
+}
+
+export function closeQueryTab(sessionId: string) {
+  const { editorSessions, focusedSessionId } = getState();
+  const session = editorSessions[sessionId];
+  if (!session || session.isRunning || session.isSaving) {
+    return;
+  }
+  if (
+    session.unsavedChanges &&
+    !window.confirm('Close this query tab and discard its unsaved changes?')
+  ) {
+    return;
+  }
+  if (session.unsavedChanges && session.queryId) {
+    removeLocalQueryText(session.queryId);
+  }
+  const tabs = getOpenQueryTabs(editorSessions);
+  const index = tabs.findIndex((tab) => tab.id === sessionId);
+  const next =
+    tabs[index + 1] ||
+    tabs[index - 1] ||
+    getState().queuedEditorSessions[0] ||
+    createEditorSession();
+  removeSession(sessionId, next.id);
+  if (sessionId === focusedSessionId) {
+    getHistory()?.replace(queryTabLocation(next));
+  }
+}
+
+export function openStandaloneQuery(queryId: string) {
+  const previousSessionId = getState().focusedSessionId;
+  const session = createEditorSession({ isPreview: true, queryId });
+  focusSession(session.id);
+  void loadQuery(queryId, session.id).then(({ data }) => {
+    if (data) {
+      void runQuery(session.id);
+    }
+  });
+  return () => removeSession(session.id, previousSessionId);
 }
 
 // Schedule connectionClient Heartbeat
@@ -73,7 +329,7 @@ setInterval(async () => {
         !currentConnectionClient ||
         currentConnectionClient.id !== connectionClient?.id
       ) {
-        return;
+        continue;
       }
 
       // If the PUT didn't return a connectionClient object or has an error,
@@ -93,7 +349,11 @@ setInterval(async () => {
 
 function setBatch(sessionId: string, batchId: string, batch: Batch) {
   const { batches, statements } = getState();
-  const { selectedStatementId } = getState().getSession(sessionId) || {};
+  const session = getState().getSession(sessionId);
+  if (!session) {
+    return;
+  }
+  const { selectedStatementId } = session;
 
   const updatedStatements = {
     ...statements,
@@ -120,16 +380,135 @@ function setBatch(sessionId: string, batchId: string, batch: Batch) {
   });
 }
 
-export const initEditor = async (
-  config: AppInfo['config'],
+async function restoreWorkspace(
+  workspace: Workspace,
   connections: Connection[]
-) => {
+) {
+  const ids = new Set(connections.map(({ id }) => id));
+  const restored = await Promise.all(
+    workspace.tabs.map(async (tab, index) => {
+      const response = tab.queryId
+        ? await api.getQuery(encodeURIComponent(tab.queryId))
+        : undefined;
+      if (response?.error && ![403, 404].includes(response.status ?? 0)) {
+        throw new Error('Could not restore saved query tabs.');
+      }
+      const saved = response?.data;
+      if (
+        (tab.queryId && !saved) ||
+        (tab.procedure && !ids.has(tab.connectionId))
+      ) {
+        return undefined;
+      }
+      const connectionId = ids.has(tab.connectionId) ? tab.connectionId : '';
+      const session: EditorSession = {
+        ...INITIAL_SESSION,
+        ...(saved && savedQueryFields(saved)),
+        ...(!saved && { queryName: tab.name }),
+        id: uuidv4(),
+        tabNumber: index + 1,
+        connectionId,
+        queryId: tab.queryId,
+        queryStatus: 'ready',
+        ...(tab.draft !== undefined && { queryText: tab.draft }),
+        batchId: tab.batchId,
+        showSchema: tab.showSchema,
+        unsavedChanges: tab.procedure
+          ? Boolean(tab.procedureDirty)
+          : tab.draft !== undefined && Boolean(tab.draft || saved),
+        procedureEdit: tab.procedure && {
+          ...tab.procedure,
+          appliedScript: tab.procedureDirty ? undefined : tab.draft,
+        },
+        ...(tab.procedure && { canWrite: false }),
+      };
+      return { originalId: tab.id, session };
+    })
+  );
+  const tabs = restored.flatMap((tab) => (tab ? [tab] : []));
+  if (!tabs.length) return;
+  const active =
+    tabs.find((tab) => tab.originalId === workspace.activeTabId) ?? tabs[0];
+  const openTabs = tabs
+    .filter((tab) => tab !== active)
+    .slice(0, MAX_QUERY_TABS - 1);
+  const openIds = new Set([active, ...openTabs]);
+  return {
+    editorSessions: Object.fromEntries(
+      tabs
+        .filter((tab) => openIds.has(tab))
+        .map(({ session }) => [session.id, session])
+    ),
+    queuedEditorSessions: tabs
+      .filter((tab) => !openIds.has(tab))
+      .map(({ session }) => session),
+    focusedSessionId: active.session.id,
+    resumeTabId: active.session.id,
+    nextTabNumber: workspace.tabs.length + 1,
+  };
+}
+
+async function restoreTabBatch(sessionId: string, batchId: string) {
+  if (restoringBatches.has(sessionId)) return;
+  restoringBatches.add(sessionId);
   try {
-    let [selectedConnectionId] = await Promise.all([
-      localforage.getItem('selectedConnectionId'),
-    ]);
+    while (getState().getSession(sessionId)?.batchId === batchId) {
+      const { data, status } = await api.getBatch(encodeURIComponent(batchId));
+      if (getState().getSession(sessionId)?.batchId !== batchId) return;
+      if (!data || !data.statements.length) {
+        if (data || status === 403 || status === 404)
+          setSession(sessionId, { batchId: undefined });
+        setSession(sessionId, { isRunning: false });
+        return;
+      }
+      setBatch(sessionId, batchId, data);
+      setSession(sessionId, {
+        isRunning: data.status === 'started',
+        canCancelQuery: Boolean(data.supportsCancellation),
+      });
+      if (data.status !== 'started') return;
+      await sleep(500);
+    }
+  } finally {
+    restoringBatches.delete(sessionId);
+  }
+}
+
+export const initEditor = async (config: AppInfo['config'], userId: string) => {
+  const state = getState();
+  if (
+    initializing?.userId === userId ||
+    (state.initialized && state.workspaceOwnerId === userId)
+  )
+    return;
+  if (state.workspaceOwnerId !== userId) void resetState();
+  const attempt = { userId };
+  initializing = attempt;
+  setState({ workspaceOwnerId: userId });
+  try {
+    const [selectedConnectionId, connectionsResponse, saved] =
+      await Promise.all([
+        localforage.getItem('selectedConnectionId'),
+        api.getConnections(),
+        api.get<SavedWorkspace>('/api/editor-workspace'),
+      ]);
+    if (initializing !== attempt) return;
+    if (!connectionsResponse.data)
+      throw new Error('Could not load connections.');
+    const connections = connectionsResponse.data;
+    let restoreFailed = Boolean(saved.error);
+    const restored =
+      saved.data?.workspace &&
+      (await restoreWorkspace(saved.data.workspace, connections).catch(() => {
+        restoreFailed = true;
+        return undefined;
+      }));
+    if (initializing !== attempt) return;
 
     let initialConnectionId = '';
+    const groupDefaultConnectionId = connections.find(
+      (connection) => connection.isGroupDefault
+    )?.id;
 
     if (connections.length === 1) {
       initialConnectionId = connections[0].id;
@@ -151,6 +530,9 @@ export const initEditor = async (
         if (selectedConnection) {
           initialConnectionId = selectedConnectionId;
         }
+      }
+      if (groupDefaultConnectionId) {
+        initialConnectionId = groupDefaultConnectionId;
       }
 
       const qs = queryString.parse(window.location.search);
@@ -176,18 +558,31 @@ export const initEditor = async (
     }
 
     const { focusedSessionId } = getState();
-    setSession(focusedSessionId, { connectionId: initialConnectionId });
+    if (restored) {
+      setState(restored);
+    } else {
+      setSession(focusedSessionId, { connectionId: initialConnectionId });
+    }
     if (initialConnectionId) {
       loadSchema(initialConnectionId);
     }
-    setState({ initialized: true });
+    if (saved.data?.enabled && !restoreFailed)
+      startWorkspaceSaving(userId, saved.data.revision);
+    if (restoreFailed)
+      message.error(
+        'Could not restore your workspace. Workspace saving is unavailable until reload.'
+      );
+    setState({ initialized: true, groupDefaultConnectionId });
   } catch (error) {
     console.error(error);
     message.error('Error initializing application');
+  } finally {
+    if (initializing === attempt) initializing = undefined;
   }
 };
 
 export function toggleShowQueryModal() {
+  if (getState().getFocusedSession().procedureEdit) return;
   const { showQueryModal } = getState();
   setState({ showQueryModal: !showQueryModal });
 }
@@ -196,38 +591,77 @@ export function setMouseOverResultPane(mouseOverResultPane: boolean) {
   setState({ mouseOverResultPane });
 }
 
-export function setQueryResultFormat(queryResultFormat: QueryResultFormat) {
-  setState({ queryResultFormat });
-}
-
 /**
  * Reset state (on signout for example)
  */
-export async function resetState() {
+export async function resetState(disconnect = true) {
+  initializing = undefined;
+  stopWorkspaceSaving();
+  pendingConnections.clear();
+  if (disconnect) {
+    Object.values(getState().editorSessions).forEach(({ connectionClient }) => {
+      cleanupConnectionClient(connectionClient);
+    });
+  }
   setState({ ...INITIAL_STATE });
 }
 
 /**
  * Open a connection client for the currently selected connection if supported
  */
-export async function connectConnectionClient() {
-  const { focusedSessionId } = getState();
-  const { connectionClient, connectionId } = getState().getFocusedSession();
-
-  // If a connectionClient is already open or selected connection id doesn't exist, do nothing
-  if (connectionClient || !connectionId) {
+export async function connectConnectionClient(
+  sessionId = getState().focusedSessionId
+) {
+  const session = getState().getSession(sessionId);
+  if (
+    !session ||
+    session.procedureEdit ||
+    session.connectionClient ||
+    !session.connectionId
+  ) {
     return;
   }
+  const { connectionId } = session;
+  const pending = pendingConnections.get(sessionId);
+  if (pending?.connectionId === connectionId) {
+    return pending.promise;
+  }
 
-  // Regular users are not allowed to get connections by id, but they can get list of connections
-  // May want to store selected connection instead of just id
-  const { data: connections } = await api.getConnections();
+  const promise: Promise<boolean> = Promise.resolve()
+    .then(() => openDatabaseSession(sessionId, connectionId, promise))
+    .finally(() => {
+      if (pendingConnections.get(sessionId)?.promise === promise) {
+        pendingConnections.delete(sessionId);
+      }
+    });
+  pendingConnections.set(sessionId, { connectionId, promise });
+  return promise;
+}
+
+async function openDatabaseSession(
+  sessionId: string,
+  connectionId: string,
+  promise: Promise<boolean>
+) {
+  // Only admins can fetch a single connection by id.
+  const isCurrent = () =>
+    pendingConnections.get(sessionId)?.promise === promise;
+  const { data: connections, error } = await api.getConnections();
+  if (error) {
+    return false;
+  }
   const connection = (connections || []).find(
     (connection) => connection.id === connectionId
   );
 
-  if (connection) {
-    setAsynchronousDriver(connection.isAsynchronous);
+  const current = getState().getSession(sessionId);
+  if (
+    !current ||
+    !isCurrent() ||
+    current.connectionId !== connectionId ||
+    current.connectionClient
+  ) {
+    return false;
   }
 
   const supportedAndEnabled =
@@ -236,20 +670,30 @@ export async function connectConnectionClient() {
     connection.multiStatementTransactionEnabled;
 
   if (!supportedAndEnabled) {
-    return;
+    return true;
   }
 
-  const json = await api.post('/api/connection-clients', {
+  const json = await api.post<ConnectionClient>('/api/connection-clients', {
     connectionId,
   });
-  if (json.error) {
-    return message.error('Problem connecting to database');
+  const latest = getState().getSession(sessionId);
+  if (
+    !latest ||
+    !isCurrent() ||
+    latest.connectionId !== connectionId ||
+    latest.connectionClient
+  ) {
+    cleanupConnectionClient(json.data);
+    return false;
+  }
+  if (json.error || !json.data) {
+    return false;
   }
 
-  setSession(focusedSessionId, {
+  setSession(sessionId, {
     connectionClient: json.data,
-    isDriverAsynchronous: connection ? connection.isAsynchronous : false,
   });
+  return true;
 }
 
 /**
@@ -257,6 +701,7 @@ export async function connectConnectionClient() {
  */
 export async function disconnectConnectionClient() {
   const { focusedSessionId } = getState();
+  pendingConnections.delete(focusedSessionId);
   const { connectionClient } = getState().getFocusedSession();
 
   if (connectionClient) {
@@ -293,12 +738,14 @@ function cleanupConnectionClient(connectionClient?: ConnectionClient) {
  */
 export function selectConnectionId(connectionId: string) {
   const { focusedSessionId } = getState();
-  const { connectionClient } = getState().getFocusedSession();
+  const { connectionClient, procedureEdit } = getState().getFocusedSession();
+  if (procedureEdit) return;
 
   localforage
     .setItem('selectedConnectionId', connectionId)
     .catch((error) => message.error(error));
 
+  pendingConnections.delete(focusedSessionId);
   cleanupConnectionClient(connectionClient);
 
   setSession(focusedSessionId, {
@@ -309,7 +756,8 @@ export function selectConnectionId(connectionId: string) {
 
 export const formatQuery = async () => {
   const { focusedSessionId } = getState();
-  const { queryText, queryId } = getState().getFocusedSession();
+  const { queryText, procedureEdit } = getState().getFocusedSession();
+  if (procedureEdit) return;
 
   const json = await api.post('/api/format-sql', {
     query: queryText,
@@ -325,11 +773,9 @@ export const formatQuery = async () => {
     return;
   }
 
-  setLocalQueryText(queryId, json.data.query);
-  setSession(focusedSessionId, {
-    queryText: json.data.query,
-    unsavedChanges: true,
-  });
+  if (getState().getSession(focusedSessionId)?.queryText === queryText) {
+    setQueryText(json.data.query, focusedSessionId);
+  }
 };
 
 /**
@@ -338,43 +784,68 @@ export const formatQuery = async () => {
  * like showing not found modal in query editor.
  * @param queryId
  */
-export const loadQuery = async (queryId: string) => {
-  const response = await api.getQuery(queryId);
+function savedQueryFields(data: QueryDetail) {
+  return {
+    queryText: data.queryText,
+    queryName: data.name,
+    tags: data.tags,
+    acl: data.acl,
+    chartType: data.chart?.chartType || '',
+    chartFields: data.chart?.fields || {},
+    canDelete: data.canDelete,
+    canRead: data.canRead,
+    canWrite: data.canWrite,
+  };
+}
+
+const loadQuery = async (
+  queryId: string,
+  sessionId: string,
+  recoverDraft = false
+) => {
+  setSession(sessionId, { queryStatus: 'loading' });
+  const [response, localText] = await Promise.all([
+    api.getQuery(queryId),
+    recoverDraft ? getLocalQueryText(queryId) : undefined,
+  ]);
 
   const { error, data } = response;
   if (error || !data) {
+    setSession(sessionId, { queryStatus: 'notFound' });
     return response;
   }
 
-  const { focusedSessionId } = getState();
-  const { connectionClient, ...restOfCurrentSession } =
-    getState().getFocusedSession();
+  const session = getState().getSession(sessionId);
+  if (!session) {
+    return response;
+  }
+  const { connectionClient } = session;
 
   // Cleanup existing connection
   // Even if the connection isn't changing, the client should be refreshed
   // This is to prevent accidental state from carrying over
   // For example, if there is an open transaction,
   // we don't want that impacting the new query if same connectionId is used)
+  pendingConnections.delete(sessionId);
   cleanupConnectionClient(connectionClient);
 
-  setSession(focusedSessionId, {
-    ...restOfCurrentSession,
+  setSession(sessionId, {
     // Map query object to flattened editor session data
     queryId,
+    queryStatus: 'ready',
+    recoveredQueryText:
+      typeof localText === 'string' &&
+      localText.trim() &&
+      localText !== data.queryText
+        ? localText
+        : undefined,
     connectionId: data.connectionId,
     connectionClient: undefined,
-    queryText: data.queryText,
-    queryName: data.name,
-    tags: data.tags,
-    acl: data.acl,
-    chartType: data?.chart?.chartType,
-    chartFields: data?.chart?.fields,
-    canDelete: data.canDelete,
-    canRead: data.canRead,
-    canWrite: data.canWrite,
+    ...savedQueryFields(data),
     // Reset result/error/unsaved/running states
     batchId: '',
     selectedStatementId: '',
+    selectedText: '',
     isRunning: false,
     queryError: undefined,
     unsavedChanges: false,
@@ -383,40 +854,134 @@ export const loadQuery = async (queryId: string) => {
   return response;
 };
 
-export const runQuery = async () => {
-  const { focusedSessionId } = getState();
+type RunDownload =
+  | { rows: '1000' | 'all'; options: CsvOptions }
+  | { rows: 'excel' };
+
+export async function runEditorQuery(
+  mode: 'auto' | 'full' | 'selection' = 'auto',
+  download?: RunDownload,
+  sessionId = getState().focusedSessionId
+) {
+  const session = getState().getSession(sessionId);
+  if (!session || session.isRunning) return;
+  const { connectionId, queryText, selectedText, procedureEdit } = session;
+  if (procedureEdit) {
+    return applyProcedureChanges(sessionId);
+  }
+  if (
+    (mode === 'selection' && !selectedText.trim()) ||
+    (mode === 'auto' && selectedText && !selectedText.trim())
+  ) {
+    return;
+  }
+  const connected = await connectConnectionClient(sessionId);
+  if (getState().getSession(sessionId)?.connectionId === connectionId) {
+    if (connected === false) {
+      return setSession(sessionId, {
+        queryError: 'Could not open the database session. Try running again.',
+      });
+    }
+    return runQuery(
+      sessionId,
+      {
+        queryText,
+        selectedText: mode === 'full' ? '' : selectedText,
+      },
+      download
+    );
+  }
+}
+
+export async function applyProcedureChanges(
+  sessionId = getState().focusedSessionId
+) {
+  const session = getState().getSession(sessionId);
+  if (
+    !session ||
+    !session.procedureEdit?.revision ||
+    !session.unsavedChanges ||
+    !session.queryText.trim() ||
+    session.isRunning
+  ) {
+    return;
+  }
+  const { procedureEdit, queryText } = session;
+  setSession(sessionId, { isRunning: true, queryError: undefined });
+  const { data, error } = await api.put<{ revision?: string }>(
+    procedureEdit.endpoint,
+    { revision: procedureEdit.revision, script: queryText }
+  );
+  const current = getState().getSession(sessionId);
+  if (!current) return;
+  if (!data) {
+    setSession(sessionId, {
+      isRunning: false,
+      queryError:
+        error ||
+        'Could not confirm that the procedure was updated. Reopen it before trying again.',
+    });
+    return;
+  }
+  setSession(sessionId, {
+    isRunning: false,
+    unsavedChanges: current.queryText !== queryText,
+    procedureEdit: {
+      ...procedureEdit,
+      revision: data.revision,
+      appliedScript: queryText,
+      applied: true,
+    },
+  });
+  message.success('Stored procedure updated.');
+}
+
+const runQuery = async (
+  sessionId: string,
+  input?: Pick<EditorSession, 'queryText' | 'selectedText'>,
+  download?: RunDownload
+) => {
+  const session = getState().getSession(sessionId);
+  if (
+    !session ||
+    session.isRunning ||
+    session.queryStatus === 'loading' ||
+    session.queryStatus === 'notFound'
+  ) {
+    return;
+  }
   const {
     queryId,
     queryName,
-    queryText,
     chartType,
     chartFields,
     connectionId,
     connectionClient,
-    selectedText,
-    isDriverAsynchronous,
-  } = getState().getFocusedSession();
+  } = session;
+  const { queryText, selectedText } = input ?? session;
 
   if (!connectionId) {
-    return setSession(focusedSessionId, {
+    return setSession(sessionId, {
       queryError: 'Connection required',
       selectedStatementId: '',
     });
   }
 
   if (!queryText) {
-    return setSession(focusedSessionId, {
+    return setSession(sessionId, {
       queryError: 'SQL text required',
       selectedStatementId: '',
     });
   }
 
-  setSession(focusedSessionId, {
+  setSession(sessionId, {
     batchId: undefined,
     isRunning: true,
-    isExecutionStarting: false,
+    isCancelling: false,
+    canCancelQuery: false,
     runQueryStartTime: new Date(),
     selectedStatementId: '',
+    queryError: undefined,
   });
 
   const postData = {
@@ -426,6 +991,7 @@ export const runQuery = async () => {
     name: queryName,
     batchText: queryText,
     selectedText,
+    downloadRows: download?.rows,
     chart: {
       chartType,
       fields: chartFields,
@@ -434,28 +1000,31 @@ export const runQuery = async () => {
 
   let res = await api.createBatch(postData);
 
-  setSession(focusedSessionId, {
-    isExecutionStarting: isDriverAsynchronous ? true : false,
-  });
-
   let error = res.error;
   let batch = res.data;
 
   if (error) {
-    return setSession(focusedSessionId, {
+    return setSession(sessionId, {
       queryError: error,
+      isRunning: false,
     });
   }
 
   if (!batch) {
-    return setSession(focusedSessionId, {
+    return setSession(sessionId, {
       queryError: 'error creating batch',
+      isRunning: false,
     });
   }
 
-  setBatch(focusedSessionId, batch.id, batch);
+  setSession(sessionId, {
+    batchId: batch.id,
+    canCancelQuery: Boolean(batch.supportsCancellation),
+  });
+  setBatch(sessionId, batch.id, batch);
 
   while (
+    getState().getSession(sessionId) &&
     batch?.id &&
     !(
       (batch?.status === 'finished' ||
@@ -469,78 +1038,96 @@ export const runQuery = async () => {
     error = res.error;
     batch = res.data;
 
-    setSession(focusedSessionId, {
+    const currentClient = getState().getSession(sessionId)?.connectionClient;
+    setSession(sessionId, {
       batchId: batch?.id,
       queryError: error,
+      ...(batch?.databaseSessionEnded &&
+      batch.connectionClientId === currentClient?.id
+        ? { connectionClient: undefined }
+        : {}),
     });
 
     if (batch) {
-      setBatch(focusedSessionId, batch.id, batch);
+      setBatch(sessionId, batch.id, batch);
     }
   }
 
-  setSession(focusedSessionId, {
+  setSession(sessionId, {
     isRunning: false,
-    isExecutionStarting: false,
+    isCancelling: false,
   });
+  if (
+    download &&
+    batch?.status === 'finished' &&
+    getState().getSession(sessionId)
+  ) {
+    const grids = batch.statements.flatMap((statement) =>
+      [statement, ...(statement.additionalResults ?? [])].flatMap(
+        (result, index) =>
+          result.columns?.length ? [{ statementId: statement.id, index }] : []
+      )
+    );
+    const first = grids[0];
+    if (first) {
+      if (download.rows === 'excel') {
+        const downloaded = await downloadExcel(
+          first.statementId,
+          first.index,
+          true
+        );
+        if (downloaded && grids.length > 1) {
+          message.success(
+            'First result downloaded. Run each remaining query separately to export it as Excel.'
+          );
+        }
+        return;
+      }
+      const downloaded = await downloadCsv(
+        first.statementId,
+        first.index,
+        download.options,
+        true
+      );
+      if (downloaded && grids.length > 1) {
+        message.success(
+          'First result downloaded. Use the other grids to download their CSV files.'
+        );
+      }
+    } else {
+      message.error(
+        'The query did not return any tabular results to download.'
+      );
+    }
+  }
 };
 
 export const cancelQuery = async () => {
   const { focusedSessionId } = getState();
-  const { connectionId, isDriverAsynchronous, batchId } =
+  const { isRunning, isCancelling, canCancelQuery, batchId } =
     getState().getFocusedSession();
-
-  if (!isDriverAsynchronous) {
-    return setSession(focusedSessionId, {
-      queryError: 'Driver does not support cancellation',
-      selectedStatementId: '',
-    });
+  if (!isRunning || isCancelling || !canCancelQuery || !batchId) {
+    return;
   }
 
-  if (!batchId) {
-    return setSession(focusedSessionId, {
-      queryError: 'Batch ID required',
-      selectedStatementId: '',
-    });
+  setSession(focusedSessionId, { isCancelling: true });
+  const { error } = await api.cancelBatch(batchId);
+  if (error && getState().getSession(focusedSessionId)?.batchId === batchId) {
+    setSession(focusedSessionId, { isCancelling: false });
+    message.error(error);
   }
-  if (!connectionId) {
-    return setSession(focusedSessionId, {
-      queryError: 'Connection required',
-      selectedStatementId: '',
-    });
-  }
-
-  setSession(focusedSessionId, {
-    isRunning: true,
-    isExecutionStarting: true,
-    runQueryStartTime: new Date(),
-    selectedStatementId: '',
-  });
-
-  const putData = {
-    connectionId: connectionId,
-  };
-
-  await api.cancelBatch(batchId, putData);
-  message.error('Query cancelled by user');
-  return setSession(focusedSessionId, {
-    batchId: undefined,
-    isRunning: false,
-    isExecutionStarting: false,
-  });
+  // Polling continues until the server reports the final status.
 };
 
 export const setEditorBatchHistoryItem = async (
   batchHistoryItem: BatchHistoryItem
 ) => {
-  const { focusedSessionId } = getState();
-
   // Statements might not exist if query result data is purged
   // In that case, just restore the SQL and chart config and similar
   // clear out batchId/selectedStatementId
   const hasStatements = batchHistoryItem.statements;
 
-  setSession(focusedSessionId, {
+  const session = createQuerySession({
     queryName: batchHistoryItem.name,
     queryText: batchHistoryItem.batchText,
     chartType: batchHistoryItem.chart?.chartType,
@@ -551,17 +1138,27 @@ export const setEditorBatchHistoryItem = async (
     batchId: hasStatements ? batchHistoryItem.id : undefined,
     selectedStatementId: undefined,
     isRunning: false,
+    unsavedChanges: Boolean(batchHistoryItem.batchText),
     runQueryStartTime: batchHistoryItem.startTime,
   });
+  if (!session) return;
 
   if (hasStatements) {
-    setBatch(focusedSessionId, batchHistoryItem.id, batchHistoryItem);
+    setBatch(session.id, batchHistoryItem.id, batchHistoryItem);
   }
+  activateQueryTab(session.id);
 };
 
 export const saveQuery = async (additionalUpdates?: Partial<EditorSession>) => {
   const { focusedSessionId } = getState();
   const session = getState().getFocusedSession();
+  if (
+    session.isSaving ||
+    session.queryStatus === 'loading' ||
+    session.queryStatus === 'notFound'
+  ) {
+    return;
+  }
 
   // If can't write, bail early
   if (!session.canWrite) {
@@ -602,113 +1199,90 @@ export const saveQuery = async (additionalUpdates?: Partial<EditorSession>) => {
     tags,
   };
 
-  if (queryId) {
-    api.updateQuery(queryId, queryData).then((json) => {
-      const { error, data } = json;
-      if (error) {
-        // If there was an error, show the save dialog.
-        // It might be closed and it is where the error is placed.
-        // This should be rare, and not sure what might trigger it at this point, but just in case
-        setSession(focusedSessionId, { isSaving: false, saveError: error });
-        setState({ showQueryModal: true });
-        return;
-      }
-      // TypeScript doesn't know that if error did not exist we are dealing with data
-      if (data) {
-        removeLocalQueryText(data.id);
-        setSession(focusedSessionId, {
-          isSaving: false,
-          unsavedChanges: false,
-          connectionId: data.connectionId,
-          queryId: data.id,
-          queryText: data.queryText,
-          queryName: data.name,
-          tags: data.tags,
-          acl: data.acl,
-          chartType: data?.chart?.chartType,
-          chartFields: data?.chart?.fields,
-          canDelete: data.canDelete,
-          canRead: data.canRead,
-          canWrite: data.canWrite,
-        });
-        setState({ showQueryModal: false });
-      }
+  const { data, error } = queryId
+    ? await api.updateQuery(queryId, queryData)
+    : await api.createQuery(queryData);
+  const current = getState().getSession(focusedSessionId);
+  if (!current) {
+    return;
+  }
+  const isActive = getState().focusedSessionId === focusedSessionId;
+  if (error || !data) {
+    setSession(focusedSessionId, {
+      isSaving: false,
+      saveError: error || 'Could not save query',
     });
+    if (isActive) {
+      setState({ showQueryModal: true });
+    } else {
+      message.error('Could not save query: ' + queryName);
+    }
+    return;
+  }
+
+  const savedValues = {
+    queryText: data.queryText,
+    queryName: data.name,
+    connectionId: data.connectionId,
+    tags: data.tags,
+    acl: data.acl,
+    chartType: data.chart?.chartType || '',
+    chartFields: data.chart?.fields || {},
+  };
+  // Preserve edits made after the save request began.
+  const changed = (
+    Object.keys(savedValues) as Array<keyof typeof savedValues>
+  ).filter((key) => current[key] !== session[key]);
+  const laterEdits = Object.fromEntries(
+    changed.map((key) => [key, current[key]])
+  );
+  if (changed.includes('queryText')) {
+    setLocalQueryText(data.id, current.queryText);
   } else {
-    api.createQuery(queryData).then((json) => {
-      const { error, data } = json;
-      if (error) {
-        // If there was an error, show the save dialog.
-        // It might be closed and it is where the error is placed.
-        // This should be rare, and not sure what might trigger it at this point, but just in case
-        setSession(focusedSessionId, { isSaving: false, saveError: error });
-        setState({ showQueryModal: true });
-        return;
-      }
-      // TypeScript doesn't know that if error did not exist we are dealing with data
-      if (data) {
-        const history = getHistory();
-        history?.push(`/queries/${data.id}`);
-        removeLocalQueryText(data.id);
-        setSession(focusedSessionId, {
-          isSaving: false,
-          unsavedChanges: false,
-          connectionId: data.connectionId,
-          queryId: data.id,
-          queryText: data.queryText,
-          queryName: data.name,
-          tags: data.tags,
-          acl: data.acl,
-          chartType: data?.chart?.chartType,
-          chartFields: data?.chart?.fields,
-          canDelete: data.canDelete,
-          canRead: data.canRead,
-          canWrite: data.canWrite,
-        });
-        setState({ showQueryModal: false });
-      }
-    });
+    removeLocalQueryText(data.id);
+  }
+  const updated = {
+    ...current,
+    ...savedValues,
+    ...laterEdits,
+    queryId: data.id,
+    queryStatus: 'ready' as const,
+    isSaving: false,
+    unsavedChanges: changed.length > 0,
+    canDelete: data.canDelete,
+    canRead: data.canRead,
+    canWrite: data.canWrite,
+  };
+  setSession(focusedSessionId, updated);
+  if (isActive) {
+    setState({ showQueryModal: false });
+    if (!queryId) {
+      getHistory()?.replace(queryTabLocation(updated));
+    }
   }
 };
 
-// Clone works by updating existing session, then navigating to URL with `/queries/new`
-// The session doesn't change, so the new should not get applied
 export const handleCloneClick = () => {
-  const { focusedSessionId } = getState();
-  const { queryName } = getState().getFocusedSession();
-  const history = getHistory();
-  setSession(focusedSessionId, {
-    queryId: '',
-    queryName: `Copy of ${queryName}`,
-    unsavedChanges: true,
-    canDelete: true,
-    canWrite: true,
-    canRead: true,
-  });
-  history?.push(`/queries/new`);
-};
-
-export const resetNewQuery = () => {
-  const { focusedSessionId } = getState();
-
-  // Get some editor state from current session and carry that on to new session
   const {
-    showSchema,
-    showVisProperties,
-    schemaExpansions,
+    queryName,
+    queryText,
     connectionId,
-    connectionClient,
+    tags,
+    acl,
+    chartType,
+    chartFields,
   } = getState().getFocusedSession();
-
-  const session = {
-    ...INITIAL_SESSION,
-    showSchema,
-    showVisProperties,
-    schemaExpansions,
+  const session = createQuerySession({
+    queryName: `Copy of ${queryName}`,
+    queryText,
     connectionId,
-    connectionClient,
-  };
-  setSession(focusedSessionId, session);
+    tags,
+    acl,
+    chartType,
+    chartFields,
+    unsavedChanges: true,
+  });
+  if (session) activateQueryTab(session.id);
 };
 
 export const selectStatementId = (selectedStatementId: string) => {
@@ -716,12 +1290,37 @@ export const selectStatementId = (selectedStatementId: string) => {
   setSession(focusedSessionId, { selectedStatementId });
 };
 
-export const setQueryText = (queryText: string) => {
-  const { focusedSessionId } = getState();
-  const { queryId } = getState().getFocusedSession();
-  setLocalQueryText(queryId, queryText);
-  setSession(focusedSessionId, { queryText, unsavedChanges: true });
+export const setQueryText = (
+  queryText: string,
+  sessionId = getState().focusedSessionId
+) => {
+  const session = getState().getSession(sessionId);
+  if (!session || session.queryText === queryText) {
+    return;
+  }
+  if (session.queryId) {
+    setLocalQueryText(session.queryId, queryText);
+  }
+  setSession(sessionId, {
+    queryText,
+    unsavedChanges:
+      !session.procedureEdit ||
+      queryText !== session.procedureEdit.appliedScript,
+  });
 };
+
+export function resolveRecoveredQuery(useDraft: boolean) {
+  const { queryId, recoveredQueryText, id } = getState().getFocusedSession();
+  if (!queryId || recoveredQueryText === undefined) {
+    return;
+  }
+  setSession(id, { recoveredQueryText: undefined });
+  if (useDraft) {
+    setQueryText(recoveredQueryText, id);
+  } else {
+    removeLocalQueryText(queryId);
+  }
+}
 
 export const setQueryName = (queryName: string) => {
   const { focusedSessionId } = getState();
@@ -738,49 +1337,17 @@ export const setAcl = (acl: Partial<ACLRecord>[]) => {
   setSession(focusedSessionId, { acl, unsavedChanges: true });
 };
 
-export const setChartType = (chartType: string) => {
-  const { focusedSessionId } = getState();
-  setSession(focusedSessionId, { chartType, unsavedChanges: true });
-};
-
-export const setChartFields = (chartFields: ChartFields) => {
-  const { focusedSessionId } = getState();
-  setSession(focusedSessionId, { chartFields, unsavedChanges: true });
-};
-
-export const handleChartConfigurationFieldsChange = (
-  chartFieldId: string,
-  queryResultField: string | boolean | number
+export const handleQuerySelectionChange = (
+  selectedText: string,
+  sessionId = getState().focusedSessionId
 ) => {
-  const { focusedSessionId } = getState();
-  const { chartFields } = getState().getFocusedSession();
-
-  setSession(focusedSessionId, {
-    chartFields: { ...chartFields, [chartFieldId]: queryResultField },
-    unsavedChanges: true,
-  });
-};
-
-export const handleChartTypeChange = (chartType: string) => {
-  const { focusedSessionId } = getState();
-  setSession(focusedSessionId, { chartType, unsavedChanges: true });
-};
-
-export const handleQuerySelectionChange = (selectedText: string) => {
-  const { focusedSessionId } = getState();
-  setSession(focusedSessionId, { selectedText });
+  setSession(sessionId, { selectedText });
 };
 
 export function toggleSchema() {
   const { focusedSessionId } = getState();
   const { showSchema } = getState().getFocusedSession();
   setSession(focusedSessionId, { showSchema: !showSchema });
-}
-
-export function toggleVisProperties() {
-  const { focusedSessionId } = getState();
-  const { showVisProperties } = getState().getFocusedSession();
-  setSession(focusedSessionId, { showVisProperties: !showVisProperties });
 }
 
 export function setSchemaState(connectionId: string, schemaState: SchemaState) {
@@ -799,7 +1366,7 @@ export function setSchemaState(connectionId: string, schemaState: SchemaState) {
  */
 export async function loadSchema(connectionId: string, reload?: boolean) {
   const { schemaStates, focusedSessionId } = getState();
-  const { showSchema, schemaExpansions } = getState().getFocusedSession();
+  const { showSchema } = getState().getFocusedSession();
 
   if (!schemaStates[connectionId] || reload) {
     setSchemaState(connectionId, {
@@ -858,12 +1425,22 @@ export async function loadSchema(connectionId: string, reload?: boolean) {
       error: undefined,
     });
 
-    setSession(focusedSessionId, {
-      schemaExpansions: { ...schemaExpansions, [connectionId]: expanded },
-    });
+    const session = getState().getSession(focusedSessionId);
+    if (session) {
+      const { schemaExpansions } = session;
+      setSession(focusedSessionId, {
+        schemaExpansions: {
+          ...schemaExpansions,
+          [connectionId]: { ...expanded, ...schemaExpansions[connectionId] },
+        },
+      });
+    }
   }
 
   // Refresh completions
+  if (getState().getFocusedSession().connectionId !== connectionId) {
+    return;
+  }
   const connectionSchema =
     getState().schemaStates[connectionId]?.connectionSchema;
 
@@ -883,18 +1460,5 @@ export function toggleSchemaItem(connectionId: string, item: { id: string }) {
 
   setSession(focusedSessionId, {
     schemaExpansions: { ...schemaExpansions, [connectionId]: expanded },
-  });
-}
-
-/**
- * Sets the state for an asynchronous driver that will enable cancel queries
- * @param {boolean} setAsynchronousDriver
- */
-export function setAsynchronousDriver(asynchronous?: boolean) {
-  const { focusedSessionId } = getState();
-
-  const isAsync = asynchronous ? true : false;
-  setSession(focusedSessionId, {
-    isDriverAsynchronous: isAsync,
   });
 }

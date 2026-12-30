@@ -120,6 +120,21 @@ const configItems = [
     default: '',
   },
   {
+    key: 'defaultUserGroup',
+    envVar: 'SQLPAD_DEFAULT_USER_GROUP',
+    default: 'Users',
+  },
+  {
+    key: 'sqlServerOnly',
+    envVar: 'SQLPAD_SQLSERVER_ONLY',
+    default: false,
+  },
+  {
+    key: 'sqlServerDatabaseAccess',
+    envVar: 'SQLPAD_SQLSERVER_DATABASE_ACCESS',
+    default: false,
+  },
+  {
     key: 'googleClientId',
     envVar: 'SQLPAD_GOOGLE_CLIENT_ID',
     default: '',
@@ -312,6 +327,11 @@ const configItems = [
   {
     key: 'backendDatabaseUri',
     envVar: 'SQLPAD_BACKEND_DB_URI',
+    default: '',
+  },
+  {
+    key: 'backendMssqlWindowsServer',
+    envVar: 'SQLPAD_BACKEND_MSSQL_WINDOWS_SERVER',
     default: '',
   },
   {

@@ -1,7 +1,7 @@
 /* Using techniques from https://www.filamentgroup.com/lab/select-css.html */
 .select {
   display: inline-block;
-  font-family: sans-serif;
+  font-family: inherit;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -24,8 +24,8 @@
   color: rgba(0, 0, 0, 0.65);
   font-size: 14px;
   line-height: 1.5;
-  border: 1px solid #d9d9d9;
-  border-radius: 2px;
+  border: var(--border);
+  border-radius: var(--radius-control);
 }
 
 /* from https://www.filamentgroup.com/lab/select-css.html */

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import IconMenu from '../common/IconMenu';
 import { resetState } from '../stores/editor-actions';
+import { saveWorkspaceBeforeSignout } from '../stores/editor-workspace';
 import UserProfileModal from '../users/UserProfileModal';
 import { api } from '../utilities/api';
 import useAppContext from '../utilities/use-app-context';
@@ -30,6 +31,7 @@ function AppMenu() {
         <MenuItem
           hidden={hideUserItems}
           onSelect={async () => {
+            await saveWorkspaceBeforeSignout();
             await api.signout();
             history.push(`/signin`);
             resetState();

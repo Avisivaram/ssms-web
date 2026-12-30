@@ -1,0 +1,207 @@
+.page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 24px;
+  overflow-y: auto;
+}
+
+.group {
+  margin-top: 24px;
+  border: var(--border);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: white;
+  box-shadow: var(--panel-shadow);
+}
+
+.content h1 {
+  margin: 0 0 8px;
+  color: var(--primary-darkest-color);
+  font-size: 32px;
+  font-weight: 680;
+  letter-spacing: -0.045em;
+}
+
+.groupHeading,
+.member {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+}
+
+.groupHeading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-bottom: var(--border);
+  background: var(--surface-muted);
+}
+
+.groupHeading h2 {
+  margin: 0;
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+}
+
+.removalNote {
+  margin: 0;
+  padding: 8px 16px;
+  border-bottom: var(--border);
+  color: var(--ink-color);
+}
+
+.member:last-child {
+  border-bottom: 0;
+}
+
+.identity {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pageHeading,
+.accessHeading,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.accessSection {
+  border-top: var(--border);
+  padding: 12px 16px;
+}
+
+.accessHeading h3 {
+  margin: 0;
+  color: var(--primary-darkest-color);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.accessSection p,
+.connectionField,
+.hint {
+  margin: 8px 0;
+}
+
+.connectionField {
+  display: grid;
+  gap: 6px;
+}
+
+.defaultField {
+  margin: 10px 0;
+}
+
+.defaultField label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-weight: 550;
+}
+
+.defaultField select {
+  width: auto;
+  font-weight: 400;
+}
+
+.grantList {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.grantList li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 6px 0;
+}
+
+.grantList li + li {
+  border-top: var(--border);
+}
+
+.tableScroll {
+  max-height: 50vh;
+  overflow: auto;
+  border: var(--border);
+  border-radius: var(--radius-control);
+}
+
+.permissionsTable {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.permissionsTable th,
+.permissionsTable td {
+  padding: 9px 10px;
+  border-bottom: var(--border);
+  text-align: center;
+}
+
+.permissionsTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-muted);
+}
+
+.permissionsTable th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.permissionsTable tbody th {
+  font-weight: 550;
+}
+
+.permissionsTable tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.permissionsTable input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--primary-color);
+}
+
+.permissionsTable small {
+  display: block;
+  font-weight: 400;
+}
+
+.clear {
+  padding: 0;
+  border: none;
+  color: var(--primary-color);
+  background: none;
+  cursor: pointer;
+}
+
+.errors {
+  margin-top: 12px;
+  color: var(--error-color);
+}
+
+.actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}

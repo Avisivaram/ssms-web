@@ -21,6 +21,9 @@ class Connections {
     const copy = _.cloneDeep(connection);
     copy.maxRows = Number(this.config.get('queryResultMaxRows'));
     const driver = drivers[connection.driver];
+    copy.supportsCancellation = Boolean(
+      driver?.supportsQueryCancellation || driver?.asynchronous
+    );
     if (!driver) {
       copy.supportsConnectionClient = false;
       copy.isAsynchronous = false;
@@ -35,6 +38,13 @@ class Connections {
     // This isn't great but needed for backwards compat at this time
     if (copy.data) {
       Object.assign(copy, copy.data);
+    }
+
+    if (
+      this.config.get('sqlServerOnly') &&
+      connection.driver === 'sqlserver-windows'
+    ) {
+      copy.multiStatementTransactionEnabled ??= true;
     }
 
     return copy;
@@ -69,6 +79,7 @@ class Connections {
 
     const allConnections = connectionsFromDb
       .concat(this.config.getConnections())
+      .filter((connection) => this.config.allowsDriver(connection.driver))
       .map((connection) => this.decorateConnection(connection));
 
     return _.sortBy(allConnections, (c) => c.name.toLowerCase());
@@ -80,6 +91,9 @@ class Connections {
     });
     if (connection) {
       connection = connection.toJSON();
+      if (!this.config.allowsDriver(connection.driver)) {
+        return null;
+      }
       connection.editable = true;
       connection = this.decipherConnection(connection);
       return this.decorateConnection(connection);
@@ -137,7 +151,7 @@ class Connections {
       createObj.data = legacyDriverFields;
     }
 
-    createObj = validateConnection(createObj);
+    createObj = validateConnection(createObj, this.config);
 
     // if data is set encrypt it
     if (createObj.data) {
@@ -194,7 +208,7 @@ class Connections {
       updateObj.data = legacyDriverFields;
     }
 
-    updateObj = validateConnection(updateObj);
+    updateObj = validateConnection(updateObj, this.config);
 
     // if data is set encrypt it
     if (updateObj.data) {

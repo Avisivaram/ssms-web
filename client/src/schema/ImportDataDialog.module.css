@@ -1,0 +1,54 @@
+.form {
+  display: grid;
+  gap: 12px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hint {
+  margin: 0;
+}
+
+.preview {
+  overflow: auto;
+  max-height: 240px;
+  margin-top: 8px;
+  border: var(--border);
+}
+
+.preview table {
+  border-collapse: collapse;
+  font-family: var(--font-code);
+}
+
+.preview th,
+.preview td {
+  padding: 6px 8px;
+  border: var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 72px;
+  max-width: 220px;
+  text-align: left;
+}
+
+.preview th {
+  background: var(--surface-muted);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}

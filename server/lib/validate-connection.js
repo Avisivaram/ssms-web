@@ -28,7 +28,7 @@ function ensureBoolean(value) {
  * driver field values on base of object are moved to connection.data
  * @param {object} connection
  */
-function validateConnection(connection) {
+function validateConnection(connection, config) {
   // driver fields used to be placed on base object, but have since moved to `data`
   // This needs to support both for v5 to allow for a transition period
   const {
@@ -49,6 +49,9 @@ function validateConnection(connection) {
   }
   if (!driver) {
     throw new Error('connection.driver required');
+  }
+  if (config && !config.allowsDriver(driver)) {
+    throw new Error('Only SQL Server connections are enabled');
   }
   const driverImplementation = drivers[driver];
   if (!driverImplementation) {

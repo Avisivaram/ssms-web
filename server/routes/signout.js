@@ -1,6 +1,10 @@
 import '../typedefs.js';
-import appLog from '../lib/app-log.js';
 import express from 'express';
+import wrap from '../lib/wrap.js';
+import {
+  rejectReplacedTab,
+  requireActiveBrowserTab,
+} from '../middleware/browser-tab.js';
 const router = express.Router();
 
 /**
@@ -8,18 +12,25 @@ const router = express.Router();
  * @param {Req} req
  * @param {Res} res
  */
-function handleSignout(req, res) {
-  if (!req.session) {
-    return res.utils.data('signout', {});
+async function handleSignout(req, res) {
+  const sessionUser = req.session?.passport?.user;
+  if (sessionUser?.id && sessionUser.key) {
+    const revoked = await req.models.users.revokeBrowserSession(
+      sessionUser.id,
+      sessionUser.key,
+      req.activeBrowserTab ?? null
+    );
+    if (!revoked) return rejectReplacedTab(res);
   }
-  req.session.destroy(function (err) {
-    if (err) {
-      appLog.error(err);
-    }
-    res.utils.data('signout', {});
-  });
+  if (req.session) {
+    await new Promise((resolve, reject) =>
+      req.session.destroy((error) => (error ? reject(error) : resolve()))
+    );
+  }
+  res.clearCookie(req.config.get('cookieName'));
+  return res.utils.data('signout', {});
 }
 
-router.get('/api/signout', handleSignout);
+router.get('/api/signout', requireActiveBrowserTab, wrap(handleSignout));
 
 export default router;

@@ -7,14 +7,14 @@ export default [
   async function mustHaveConnectionAccess(req, res, next) {
     try {
       const { models } = req;
-      if (req.user.role === 'admin') {
+      if (models.connectionAccesses.hasFullDatabaseAccess(req.user)) {
         return next();
       }
       const connectionId = req.params.connectionId || req.body.connectionId;
       const connectionAccess =
-        await models.connectionAccesses.findOneActiveByConnectionIdAndUserId(
+        await models.connectionAccesses.findActiveForConnectionAndUser(
           connectionId,
-          req.user.id
+          req.user
         );
       if (connectionAccess) {
         return next();

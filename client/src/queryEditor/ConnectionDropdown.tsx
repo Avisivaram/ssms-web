@@ -13,7 +13,12 @@ import useAppContext from '../utilities/use-app-context';
 import styles from './ConnectionDropdown.module.css';
 
 function ConnectionDropdown() {
-  const { currentUser } = useAppContext();
+  const { config, currentUser } = useAppContext();
+  const canManageConnections =
+    currentUser?.role === 'admin' && !config?.sqlServerOnly;
+  const databasePicker =
+    config?.sqlServerDatabaseAccess &&
+    !(currentUser?.hasFullDatabaseAccess ?? currentUser?.role === 'admin');
   const selectedConnectionId = useSessionConnectionId();
   const [showEdit, setShowEdit] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
@@ -58,13 +63,18 @@ function ConnectionDropdown() {
   return (
     <>
       <Select
+        aria-label={databasePicker ? 'Database' : 'Connection'}
         style={style}
         className={className}
         value={selectedConnectionId || ''}
         onChange={handleChange}
       >
         <option value="" hidden>
-          ... choose connection
+          {databasePicker
+            ? connectionsData && !connections.length
+              ? 'No database access'
+              : 'Choose database'
+            : '... choose connection'}
         </option>
         {connections.map((conn) => {
           return (
@@ -74,23 +84,27 @@ function ConnectionDropdown() {
           );
         })}
 
-        {currentUser?.role === 'admin' && (
-          <option value="new">... New connection</option>
-        )}
-        {currentUser?.role === 'admin' && (
-          <option value="manage">... Manage connections</option>
+        {canManageConnections && (
+          <>
+            <option value="new">... New connection</option>
+            <option value="manage">... Manage connections</option>
+          </>
         )}
       </Select>
-      <ConnectionEditDrawer
-        visible={showEdit}
-        placement="left"
-        onClose={() => setShowEdit(false)}
-        onConnectionSaved={handleConnectionSaved}
-      />
-      <ConnectionListDrawer
-        visible={showConnections}
-        onClose={() => setShowConnections(false)}
-      />
+      {canManageConnections && (
+        <>
+          <ConnectionEditDrawer
+            visible={showEdit}
+            placement="left"
+            onClose={() => setShowEdit(false)}
+            onConnectionSaved={handleConnectionSaved}
+          />
+          <ConnectionListDrawer
+            visible={showConnections}
+            onClose={() => setShowConnections(false)}
+          />
+        </>
+      )}
     </>
   );
 }

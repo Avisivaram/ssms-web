@@ -9,6 +9,8 @@ export interface Connection {
   multiStatementTransactionEnabled?: boolean;
   name: string;
   supportsConnectionClient: boolean;
+  supportsCancellation?: boolean;
+  isGroupDefault?: boolean;
   isAsynchronous: boolean;
   updatedAt: string | Date;
 }
@@ -16,6 +18,7 @@ export interface Connection {
 export type StatementResults = Array<Array<any>>;
 
 export interface StatementColumn {
+  label?: string;
   datatype:
     | 'date'
     | 'datetime'
@@ -42,6 +45,12 @@ export interface StatementError {
   title: string;
 }
 
+export interface StatementResult {
+  columns: StatementColumn[];
+  rowCount: number;
+  incomplete?: boolean;
+}
+
 export interface Statement {
   id: string;
   batchId: string;
@@ -57,9 +66,13 @@ export interface Statement {
   resultsPath?: string;
   incomplete?: boolean;
   error?: StatementError;
+  messages?: string[] | null;
+  additionalResults?: StatementResult[] | null;
 }
 
 export interface Batch {
+  databaseSessionEnded?: boolean;
+  supportsCancellation?: boolean;
   id: string;
   queryId?: string;
   name?: string;
@@ -111,6 +124,7 @@ export interface ConnectionClient {
 }
 
 export interface AppInfo {
+  browserTabState?: 'active' | 'inactive';
   config: {
     allowCsvDownload: boolean;
     // baseUrl app is mounted in. ie "/sqlpad"
@@ -127,12 +141,15 @@ export interface AppInfo {
     samlConfigured: boolean;
     samlLinkHtml: string;
     showServiceTokensUI: boolean;
+    sqlServerOnly: boolean;
+    sqlServerDatabaseAccess?: boolean;
   };
   // brief user info if user is logged in
   currentUser?: {
     id: string;
     email?: string;
     role: string;
+    hasFullDatabaseAccess?: boolean;
     name?: string;
     ldapId?: string;
   };
@@ -210,11 +227,18 @@ export interface QueryDetail {
   canDelete: boolean;
 }
 
+export interface UserGroup {
+  id: string;
+  name: string;
+  builtIn: boolean;
+}
+
 export interface User {
   id: string;
   email?: string;
   name: string;
   role: string;
+  groupName?: string;
   ldapId?: string;
   syncAuthRole?: boolean | null;
   disabled: boolean;
@@ -225,12 +249,16 @@ export interface User {
 }
 
 export interface UserSelfUpdate {
-  email: string;
+  userId: string;
   name: string;
   password?: string;
 }
 
 export interface ConnectionAccess {
+  isGroupDefault?: boolean;
+  databaseName?: string | null;
+  databasePermissions?: string[] | null;
+  groupName?: string | null;
   connectionId: string;
   connectionName: string;
   createdAt: string | Date;
@@ -277,19 +305,20 @@ export interface SchemaTable {
   name: string;
   description: string;
   columns: TableColumn[];
+  tableType?: string;
 }
 
 export interface Schema {
   name: string;
   description: string;
   tables: SchemaTable[];
+  procedures?: string[];
 }
 
 export interface ConnectionSchema {
+  isSqlServer?: boolean;
   schemas?: Schema[];
   tables?: SchemaTable[];
 }
 
 export type QueryHistoryResponse = Array<Record<string, any>>;
-
-export type QueryResultFormat = 'column' | 'fullColumns';

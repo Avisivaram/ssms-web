@@ -1,6 +1,7 @@
 import mssql from 'mssql';
 import { formatSchemaQueryResults } from '../utils.js';
 import { resolvePositiveNumber } from '../../lib/resolve-number.js';
+import { formatResultSet } from './result-set.js';
 
 const id = 'sqlserver';
 const name = 'SQL Server';
@@ -22,14 +23,8 @@ const SCHEMA_SQL = `
     c.ordinal_position
 `;
 
-/**
- * Run query for connection
- * Should return { rows, incomplete }
- * @param {string} query
- * @param {object} connection
- */
-function runQuery(query, connection) {
-  const config = {
+function poolConfig(connection) {
+  return {
     user: connection.username,
     password: connection.password,
     server: connection.host,
@@ -56,14 +51,48 @@ function runQuery(query, connection) {
       idleTimeoutMillis: 1000,
     },
   };
+}
 
-  let incomplete;
-  const rows = [];
+async function withImportTransaction(connection, work) {
+  const pool = new mssql.ConnectionPool(poolConfig(connection));
+  // Pool errors are also reported through the awaited connection/requests.
+  pool.on('error', () => {});
+  try {
+    await pool.connect();
+    const transaction = new mssql.Transaction(pool);
+    await transaction.begin();
+    try {
+      const result = await work((sql) => transaction.request().batch(sql));
+      await transaction.commit();
+      return result;
+    } catch (error) {
+      await transaction.rollback().catch(() => {});
+      throw error;
+    }
+  } finally {
+    await pool.close();
+  }
+}
+
+/**
+ * Run query for connection
+ * Should return { rows, incomplete }
+ * @param {string} query
+ * @param {object} connection
+ */
+function runQuery(query, connection, onMessage, signal, capture) {
+  signal?.throwIfAborted();
+  const config = poolConfig(connection);
+  const rawResultSets = [];
 
   return new Promise((resolve, reject) => {
     const pool = new mssql.ConnectionPool(config, (err) => {
       if (err) {
         return reject(err);
+      }
+      if (signal?.aborted) {
+        pool.close();
+        return reject(signal.reason);
       }
 
       // Check to see if a custom maxrows is set, otherwise use default
@@ -75,44 +104,52 @@ function runQuery(query, connection) {
       const request = new mssql.Request(pool);
       // Stream set a config level doesn't seem to work
       request.stream = true;
-      request.query(query);
+      request.arrayRowMode = true;
+      if (onMessage) {
+        request.on('info', (info) => onMessage(info.message));
+        request.on('rowsaffected', (count) =>
+          onMessage(`${count} ${count === 1 ? 'row' : 'rows'} affected`)
+        );
+      }
 
+      let current;
+      request.on('recordset', (columns) => {
+        capture?.startResult(columns.length > 0);
+        current = { columns, rows: [], incomplete: false };
+        rawResultSets.push(current);
+      });
       request.on('row', (row) => {
-        // Special handling if columns were not given names
-        if (row[''] && row[''].length) {
-          for (let i = 0; i < row[''].length; i++) {
-            row['UNNAMED COLUMN ' + (i + 1)] = row[''][i];
-          }
-          delete row[''];
-        }
-        if (rows.length < maxRows) {
-          return rows.push(row);
-        }
-        // If reached it means we received a row event for more than maxRows
-        // If we haven't flagged incomplete yet, flag it,
-        // Resolve what we have and cancel request
-        // Note that this will yield a cancel error
-        if (!incomplete) {
-          incomplete = true;
-          resolve({ rows, incomplete });
-          request.cancel();
+        capture?.addRow(row);
+        if (current.rows.length < (maxRows || Infinity)) {
+          current.rows.push(row);
+        } else {
+          current.incomplete = true;
         }
       });
-
-      // Error events may fire multiple times
-      // If we get an ECANCEL error and too many rows were handled it was intentional
-      request.on('error', (err) => {
-        if (err.code === 'ECANCEL' && incomplete) {
-          return;
+      const cancel = () => request.cancel();
+      signal?.addEventListener('abort', cancel, { once: true });
+      let failure;
+      request.on('error', (error) => {
+        failure ??= error;
+        if (error.code === 'ECANCEL' && signal?.aborted) {
+          failure = signal.reason;
         }
-        return reject(err);
       });
 
       // Always emitted as the last one
       request.on('done', () => {
-        resolve({ rows, incomplete });
+        signal?.removeEventListener('abort', cancel);
         pool.close();
+        if (failure) {
+          reject(failure);
+          return;
+        }
+        const resultSets = rawResultSets.map((resultSet) =>
+          formatResultSet(resultSet)
+        );
+        resolve({ ...(resultSets[0] || { rows: [] }), resultSets });
       });
+      request.query(query);
     });
 
     pool.on('error', (err) => reject(err));
@@ -202,6 +239,9 @@ export default {
   name,
   fields,
   getSchema,
+  supportsDatabaseCatalog: () => true,
+  supportsQueryCancellation: true,
+  withImportTransaction,
   runQuery,
   testConnection,
 };

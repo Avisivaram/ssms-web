@@ -2,6 +2,7 @@ import '../typedefs.js';
 import packageJson from '../server-package-json.cjs';
 import wrap from '../lib/wrap.js';
 import express from 'express';
+import { readBrowserTabId } from '../middleware/browser-tab.js';
 const router = express.Router();
 
 /**
@@ -10,13 +11,27 @@ const router = express.Router();
  */
 async function getApp(req, res) {
   const { config } = req;
+  res.set('Cache-Control', 'no-store');
+  const browserSession = Boolean(req.user && req.session?.passport?.user?.key);
+  const tabId = readBrowserTabId(req);
+  const browserTabState = browserSession
+    ? tabId && tabId === req.activeBrowserTab
+      ? 'active'
+      : 'inactive'
+    : undefined;
 
   const currentUser =
-    req.isAuthenticated() && req.user
+    req.isAuthenticated() &&
+    req.user &&
+    (!browserSession ||
+      (!tabId && !req.activeBrowserTab) ||
+      browserTabState === 'active')
       ? {
           id: req.user.id,
           email: req.user.email,
           role: req.user.role,
+          hasFullDatabaseAccess:
+            req.models.connectionAccesses.hasFullDatabaseAccess(req.user),
           name: req.user.name,
           ldapId: req.user.ldapId,
         }
@@ -24,6 +39,7 @@ async function getApp(req, res) {
 
   return res.utils.data({
     currentUser,
+    browserTabState,
     config: {
       allowCsvDownload: config.get('allowCsvDownload'),
       baseUrl: config.get('baseUrl'),
@@ -32,7 +48,7 @@ async function getApp(req, res) {
       googleAuthConfigured: Boolean(config.googleAuthConfigured()),
       localAuthConfigured: !config.get('userpassAuthDisabled'),
       publicUrl: config.get('publicUrl'),
-      samlConfigured: Boolean(config.get('samlEntryPoint')),
+      samlConfigured: Boolean(config.samlAuthConfigured()),
       samlLinkHtml: config.get('samlLinkHtml'),
       ldapConfigured: config.get('ldapAuthEnabled'),
       ldapRolesConfigured: Boolean(
@@ -41,6 +57,9 @@ async function getApp(req, res) {
       oidcConfigured: config.oidcConfigured(),
       oidcLinkHtml: config.get('oidcLinkHtml'),
       showServiceTokensUI: Boolean(config.get('serviceTokenSecret')),
+      sqlServerOnly: config.get('sqlServerOnly'),
+      sqlServerDatabaseAccess:
+        config.get('sqlServerOnly') && config.get('sqlServerDatabaseAccess'),
     },
     version: packageJson.version,
   });

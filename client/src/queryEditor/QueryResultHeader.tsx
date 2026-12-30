@@ -1,8 +1,5 @@
-import Tooltip from '../common/Tooltip';
 import MenuLeftIcon from 'mdi-react/MenuLeftIcon';
 import OpenInNewIcon from 'mdi-react/OpenInNewIcon';
-import TableIcon from 'mdi-react/TableIcon';
-import RowHorizontalIcon from 'mdi-react/LandRowsHorizontalIcon';
 import React from 'react';
 import ClipboardButton from '../common/ClipboardButton';
 import Button from '../common/Button';
@@ -28,12 +25,15 @@ import {
 } from '../stores/editor-store';
 import useAppContext from '../utilities/use-app-context';
 import styles from './QueryResultHeader.module.css';
-import { useQueryResultFormat } from '../stores/editor-store';
-import { setQueryResultFormat } from '../stores/editor-actions';
-import { QueryResultFormat, StatementResults } from '../types';
+import { StatementResults } from '../types';
 
-function QueryResultHeader({ rows }: { rows: StatementResults | undefined }) {
-  const queryResultFormat = useQueryResultFormat();
+function QueryResultHeader({
+  rows,
+  showGridStack,
+}: {
+  rows: StatementResults | undefined;
+  showGridStack: boolean;
+}) {
   const isRunning = useSessionIsRunning();
   const runQueryStartTime = useSessionRunQueryStartTime();
   const statementId = useSessionSelectedStatementId();
@@ -47,6 +47,7 @@ function QueryResultHeader({ rows }: { rows: StatementResults | undefined }) {
 
   const batch = useSessionBatch();
   const numOfStatements = batch?.statements.length || 0;
+  const canReturnToStatements = Boolean(statementId && numOfStatements > 1);
 
   const statementText = useStatementText(statementId);
   const statementSequence = useStatementSequence(statementId);
@@ -56,7 +57,7 @@ function QueryResultHeader({ rows }: { rows: StatementResults | undefined }) {
   const tableLink = useSessionTableLink(statementSequence);
   const showLink = Boolean(tableLink);
 
-  const isStatementFinished = status === 'finished';
+  const isStatementFinished = status === 'finished' && !showGridStack;
   const isStatementRunning = status === 'queued' || status === 'started';
 
   let timerContent = null;
@@ -72,43 +73,18 @@ function QueryResultHeader({ rows }: { rows: StatementResults | undefined }) {
     timerContent = (
       <div style={{ whiteSpace: 'nowrap' }}>{serverSec} seconds</div>
     );
-  } else if (!statementId && batch?.durationMs !== undefined) {
-    const serverSec = batch?.durationMs / 1000;
+  } else if (!statementId && typeof batch?.durationMs === 'number') {
+    const serverSec = batch.durationMs / 1000;
     timerContent = <div>{serverSec} seconds</div>;
   }
-  const formatOptions: {
-    format: QueryResultFormat;
-    title: string;
-    icon: typeof RowHorizontalIcon;
-  }[] = [
-    { format: 'column', title: 'table', icon: TableIcon },
-    { format: 'fullColumns', title: 'vertical', icon: RowHorizontalIcon },
-  ];
-  const formatSelector = (
-    <>
-      {formatOptions.map(({ format, title, icon: IconComponent }) => {
-        const disabled = queryResultFormat === format;
-        return (
-          <Tooltip label={title} key={format}>
-            <Button
-              disabled={disabled}
-              onClick={() => setQueryResultFormat(format)}
-              style={{
-                cursor: disabled ? 'default' : undefined,
-                boxShadow: disabled ? 'inset 0 0 2px' : undefined,
-              }}
-            >
-              <IconComponent />
-            </Button>
-          </Tooltip>
-        );
-      })}
-    </>
-  );
+
+  if (!canReturnToStatements && !isStatementFinished && !timerContent) {
+    return null;
+  }
 
   return (
     <div className={styles.toolbar}>
-      {statementId && numOfStatements > 1 ? (
+      {canReturnToStatements && (
         <Button
           className={styles.returnToStatementsBtn}
           variant="primary-ghost"
@@ -118,11 +94,9 @@ function QueryResultHeader({ rows }: { rows: StatementResults | undefined }) {
         >
           <MenuLeftIcon /> Return to statements
         </Button>
-      ) : null}
-      <HSpacer size={1} />
-      {formatSelector}
+      )}
       <HSpacer size={1} grow />
-      {statementId && statementSequence && numOfStatements > 1 && (
+      {canReturnToStatements && statementSequence && (
         <>
           <div className={styles.statementHeaderStatementText}>
             {`${statementSequence}. ${statementText}`}
@@ -142,24 +116,6 @@ function QueryResultHeader({ rows }: { rows: StatementResults | undefined }) {
             onCopyStart={() => {
               if (!rows) {
                 throw new Error('nothing to copy');
-              }
-
-              if (queryResultFormat === 'fullColumns') {
-                return rows.reduce((result, row) => {
-                  const formattedRow = columns
-                    .map(({ name }, colIndex) => {
-                      const maxCharLength = columns.reduce(
-                        (charLength, { name }) =>
-                          Math.max(name.length, charLength),
-                        0
-                      );
-                      const value = row[colIndex];
-                      return `${name.padStart(maxCharLength)}: ${value}`;
-                    })
-                    .join('\n');
-
-                  return `${result}${formattedRow}\n${'*'.repeat(60)}\n`;
-                }, '');
               }
 
               const colWidthsByIndex = rows.reduce((result, row) => {

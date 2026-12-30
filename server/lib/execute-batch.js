@@ -1,5 +1,7 @@
 /* eslint-disable no-await-in-loop */
 import ConnectionClient from './connection-client.js';
+import DatabaseSessionLostError from './database-session-lost-error.js';
+import { captureCsvRows, MAX_EXCEL_ROWS } from './csv-capture.js';
 
 /**
  * Execute a query using batch/statement infrastructure
@@ -9,47 +11,91 @@ import ConnectionClient from './connection-client.js';
  * @param {import('./webhooks')} webhooks
  * @param {string} batchId
  */
-export async function executeBatch(config, models, webhooks, batchId) {
+export async function executeBatch(
+  config,
+  models,
+  webhooks,
+  batchId,
+  signal,
+  downloadRows
+) {
   const batch = await models.batches.findOneById(batchId);
   const user = await models.users.findOneById(batch.userId);
-  const connection = await models.connections.findOneById(batch.connectionId);
+  const connection = await models.getQueryConnection(batch.connectionId, user);
+  const excel = downloadRows === 'excel';
+  const captureLimit = { excel: MAX_EXCEL_ROWS + 1, all: Infinity, 1000: 1000 }[
+    downloadRows
+  ];
 
-  // Get existing connectionClient if one was specified to use per batch
-  // Otherwise create a new one and connect it if the ConnectionClient supports it.
-  // If a new connectionClient was created *and* connected, take note to disconnect later
-  let connectionClient;
+  // Initialize inside the first statement so connection failures appear in its output.
+  let connectionClient = batch.connectionClientId
+    ? models.connectionClients.getOneById(batch.connectionClientId)
+    : undefined;
   let disconnectOnFinish = false;
-  if (batch.connectionClientId) {
-    connectionClient = models.connectionClients.getOneById(
-      batch.connectionClientId
-    );
-    if (!connectionClient) {
-      throw new Error('Connection client disconnected');
-    }
-  } else {
-    connectionClient = new ConnectionClient(connection, user);
-    // If connectionClient supports the "Client" driver,
-    // and it is not connected, connect it
-    if (connectionClient.Client && !connectionClient.isConnected()) {
-      await connectionClient.connect();
-      disconnectOnFinish = true;
-    }
-  }
 
   // run statements
   const batchStartTime = new Date();
+  if (!connection?.isAsynchronous) {
+    await models.auditEvents.startBatch(batchId, batchStartTime);
+  }
   let stopTime;
   let queryResult;
-  let statementError;
+  let status = 'finished';
   let statementStartTime;
   for (const statement of batch.statements) {
+    if (signal?.aborted) {
+      status = 'cancelled';
+      break;
+    }
     statementStartTime = new Date();
-    const input = connectionClient.driver['asynchronous']
-      ? statement.executionId
-      : statement.statementText;
+    const capture = downloadRows
+      ? captureCsvRows(config, statement.id, captureLimit, excel)
+      : undefined;
     try {
       await models.statements.updateStarted(statement.id, statementStartTime);
-      queryResult = await connectionClient.runQuery(input);
+      signal?.throwIfAborted();
+      if (!connection) {
+        throw new Error('Database access is no longer available.');
+      }
+      if (models.connectionAccesses.usesDatabaseGrants()) {
+        const current = await models.getQueryConnection(
+          batch.connectionId,
+          await models.users.findOneById(batch.userId)
+        );
+        if (
+          !current ||
+          current.databasePrincipal !== connection.databasePrincipal ||
+          (connectionClient &&
+            connectionClient.connection.databasePrincipal !==
+              connection.databasePrincipal)
+        ) {
+          throw new Error(
+            'Database permissions changed. Reconnect before running the query again.'
+          );
+        }
+      }
+      if (batch.connectionClientId && !connectionClient?.isConnected()) {
+        throw new Error(
+          'Database session disconnected. Temporary tables from that session are no longer available.'
+        );
+      }
+      if (!connectionClient) {
+        connectionClient = new ConnectionClient(connection, user);
+        if (connectionClient.Client && !connectionClient.isConnected()) {
+          await connectionClient.connect();
+          disconnectOnFinish = true;
+        }
+      }
+      const input = connectionClient.driver['asynchronous']
+        ? statement.executionId
+        : statement.statementText;
+      queryResult = await connectionClient.runQuery(
+        input,
+        (message) => models.statements.addMessage(statement.id, message),
+        signal,
+        capture
+      );
+      capture?.finish();
       stopTime = new Date();
       await models.statements.updateFinished(
         statement.id,
@@ -59,8 +105,47 @@ export async function executeBatch(config, models, webhooks, batchId) {
       );
       webhooks.statementFinished(user, connection, batch, statement.id);
     } catch (error) {
-      statementError = error;
+      await capture
+        ?.discard()
+        .catch(() =>
+          models.statements.addMessage(
+            statement.id,
+            'Could not remove the partial query export.'
+          )
+        );
       stopTime = new Date();
+      const sessionLost = error instanceof DatabaseSessionLostError;
+      const cancelled =
+        signal?.aborted &&
+        (error === signal.reason ||
+          (sessionLost && error.cause === signal.reason));
+      if (sessionLost) {
+        models.statements.addMessage(
+          statement.id,
+          cancelled
+            ? error.message
+            : 'The unusable database session was disconnected. Temporary tables from that session are no longer available. The next run will open a new session.'
+        );
+        if (batch.connectionClientId) {
+          await models.connectionClients.disconnectForId(
+            batch.connectionClientId
+          );
+        } else {
+          await connectionClient.disconnect();
+          disconnectOnFinish = false;
+        }
+      }
+      if (cancelled) {
+        status = 'cancelled';
+        await models.statements.updateCancelled(
+          statement.id,
+          stopTime,
+          stopTime - statementStartTime
+        );
+        webhooks.statementCancelled(user, connection, batch, statement.id);
+        break;
+      }
+      status = 'error';
 
       await models.statements.updateErrored(
         statement.id,
@@ -71,6 +156,7 @@ export async function executeBatch(config, models, webhooks, batchId) {
         stopTime - statementStartTime
       );
 
+      await models.statements.updateErrorQueuedToCancelled(batchId);
       const updatedBatch = await models.batches.update(batch.id, {
         status: 'error',
         stopTime,
@@ -82,13 +168,12 @@ export async function executeBatch(config, models, webhooks, batchId) {
   }
   stopTime = new Date();
 
-  if (statementError) {
+  if (status === 'cancelled') {
     await models.statements.updateErrorQueuedToCancelled(batchId);
   }
-
-  if (!statementError) {
+  if (status !== 'error') {
     await models.batches.update(batch.id, {
-      status: 'finished',
+      status,
       stopTime,
       durationMs: stopTime - batchStartTime,
     });
@@ -144,6 +229,7 @@ export async function executeCancellableBatch(
 
   // run statements
   const batchStartTime = new Date();
+  await models.auditEvents.startBatch(batchId, batchStartTime);
   let executionId;
   let statementStartTime;
   let stopTime;

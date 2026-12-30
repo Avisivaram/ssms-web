@@ -9,9 +9,11 @@ import { ConnectionAccess } from '../types';
 import { api } from '../utilities/api';
 import useAppContext from '../utilities/use-app-context';
 import ConnectionAccessCreateDrawer from './ConnectionAccessCreateDrawer';
+import { permissionLabels } from './databasePermissions';
 
 function ConnectionAccessList() {
-  const { currentUser } = useAppContext();
+  const { currentUser, config } = useAppContext();
+  const databaseOnly = config?.sqlServerDatabaseAccess;
   const [showInactives, setShowInactives] = useState(false);
   const [showAccessCreate, setShowAccessCreate] = useState(false);
 
@@ -31,6 +33,9 @@ function ConnectionAccessList() {
       `/api/connection-accesses/${connectionAccessId}/expire`,
       {}
     );
+    if (json.error) {
+      return message.error(json.error);
+    }
     const updated = showInactives
       ? connectionAccesses.map((item: any) => {
           if (item.id === connectionAccessId) {
@@ -43,9 +48,6 @@ function ConnectionAccessList() {
           (item: any) => item.id !== connectionAccessId
         );
     mutate(updated);
-    if (json.error) {
-      return message.error('Expire Failed: ' + json.error.toString());
-    }
   };
 
   const handleCreateDrawerClose = () => {
@@ -62,7 +64,13 @@ function ConnectionAccessList() {
     <>
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <Button style={{ marginRight: 8 }} onClick={toggleShowInactives}>
-          {showInactives ? 'Hide Expired' : 'Show Expired'}
+          {databaseOnly
+            ? showInactives
+              ? 'Hide revoked'
+              : 'Show revoked'
+            : showInactives
+            ? 'Hide Expired'
+            : 'Show Expired'}
         </Button>
         <Button
           style={{ width: 135 }}
@@ -72,6 +80,9 @@ function ConnectionAccessList() {
           Create Access
         </Button>
       </div>
+      {databaseOnly && caData && !connectionAccesses.length && (
+        <p>No database grants.</p>
+      )}
       {connectionAccesses.map((item) => {
         const actions = [];
         const timeToExpire = new Date(item.expiryDate).valueOf() - Date.now();
@@ -81,13 +92,17 @@ function ConnectionAccessList() {
           actions.push(
             <DeleteConfirmButton
               key="expire"
-              confirmMessage="Expire connection access?"
+              confirmMessage={
+                item.databaseName
+                  ? 'Revoke this database grant?'
+                  : 'Expire connection access?'
+              }
               onConfirm={() => {
                 expireConnectionAccess(item.id);
               }}
               style={{ marginLeft: 8 }}
             >
-              Expire
+              {item.databaseName ? 'Revoke' : 'Expire'}
             </DeleteConfirmButton>
           );
         }
@@ -95,27 +110,54 @@ function ConnectionAccessList() {
         return (
           <ListItem key={item.id}>
             <div style={{ flexGrow: 1, padding: 8 }}>
-              <b>Connection:</b> {item.connectionName}
+              {item.databaseName ? (
+                <>
+                  <b>Database:</b> {item.databaseName}
+                </>
+              ) : (
+                <>
+                  <b>Connection:</b> {item.connectionName}
+                </>
+              )}
               <br />
-              <b>User:</b> {item.userEmail}
+              {item.groupName ? (
+                <>
+                  <b>Group:</b> {item.groupName}
+                </>
+              ) : (
+                <>
+                  <b>User:</b> {item.userEmail}
+                </>
+              )}
               <br />
-              <Text type="secondary">
-                Duration: {item.duration || 'Indefinite'}{' '}
-                {!item.duration || 'seconds'}
-                &nbsp;&nbsp; - &nbsp;&nbsp; Expiry Date:{' '}
-                {new Date(item.expiryDate).toLocaleString()}
-              </Text>
-              <br />
-              {!expired ? (
-                <Text type="secondary">
-                  Time to Expire:{' '}
-                  {humanizeDuration(timeToExpire, {
-                    units: ['d', 'h', 'm'],
-                    round: true,
-                  })}
+              {item.databaseName ? (
+                <Text type={expired ? 'danger' : 'secondary'}>
+                  {expired ? 'Revoked · ' : ''}
+                  {item.databasePermissions
+                    ?.map((permission) => permissionLabels[permission])
+                    .join(', ')}
                 </Text>
               ) : (
-                <Text type="danger">Expired</Text>
+                <>
+                  <Text type="secondary">
+                    Duration: {item.duration || 'Indefinite'}{' '}
+                    {!item.duration || 'seconds'}
+                    &nbsp;&nbsp; - &nbsp;&nbsp; Expiry Date:{' '}
+                    {new Date(item.expiryDate).toLocaleString()}
+                  </Text>
+                  <br />
+                  {!expired ? (
+                    <Text type="secondary">
+                      Time to Expire:{' '}
+                      {humanizeDuration(timeToExpire, {
+                        units: ['d', 'h', 'm'],
+                        round: true,
+                      })}
+                    </Text>
+                  ) : (
+                    <Text type="danger">Expired</Text>
+                  )}
+                </>
               )}
             </div>
             {actions}

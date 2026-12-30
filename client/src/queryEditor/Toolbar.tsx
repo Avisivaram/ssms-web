@@ -1,38 +1,40 @@
 import React from 'react';
+import { useEditorStore } from '../stores/editor-store';
 import ConnectionDropDown from './ConnectionDropdown';
-import ToolbarChartButton from './ToolbarChartButton';
 import ToolbarConnectionClientButton from './ToolbarConnectionClientButton';
 import ToolbarHistoryButton from './ToolbarHistoryButton';
 import ToolbarQueryName from './ToolbarQueryName';
 import ToolbarRunButton from './ToolbarRunButton';
 import ToolbarCancelButton from './ToolbarCancelButton';
-import ToolbarSpacer from './ToolbarSpacer';
 import ToolbarToggleSchemaButton from './ToolbarToggleSchemaButton';
+import styles from './Toolbar.module.css';
 
 function Toolbar() {
+  const procedureDatabase = useEditorStore(
+    (state) => state.getFocusedSession().procedureEdit?.database
+  );
   return (
-    <div
-      style={{
-        width: '100%',
-        backgroundColor: 'rgba(0, 0, 0, 0.04)',
-        padding: 6,
-        borderBottom: '1px solid rgb(204, 204, 204)',
-      }}
-    >
-      <div style={{ display: 'flex' }}>
+    <div className={styles.toolbar}>
+      <div className={styles.controls}>
         <ToolbarToggleSchemaButton />
-        <ConnectionDropDown />
-        <ToolbarSpacer />
-        <ToolbarConnectionClientButton />
-        <ToolbarSpacer grow />
+        {procedureDatabase ? (
+          <span title="Target database">{procedureDatabase}</span>
+        ) : (
+          <>
+            <ConnectionDropDown />
+            <ToolbarConnectionClientButton />
+          </>
+        )}
+      </div>
+      <div className={styles.title}>
         <ToolbarQueryName />
-        <ToolbarSpacer grow />
-        <ToolbarRunButton />
-        <ToolbarSpacer />
+      </div>
+      <div className={styles.controls}>
+        <div className={styles.run}>
+          <ToolbarRunButton />
+        </div>
         <ToolbarCancelButton />
-        <ToolbarSpacer />
-        <ToolbarHistoryButton />
-        <ToolbarChartButton />
+        {!procedureDatabase && <ToolbarHistoryButton />}
       </div>
     </div>
   );

@@ -24,6 +24,8 @@ const expectedConfigKeys = [
   'oidcConfigured',
   'oidcLinkHtml',
   'showServiceTokensUI',
+  'sqlServerOnly',
+  'sqlServerDatabaseAccess',
 ];
 
 describe('api/app', function () {
@@ -37,6 +39,7 @@ describe('api/app', function () {
     const body = await utils.get(null, '/api/app');
     expectKeys(body, expectedKeys);
     expectKeys(body.config, expectedConfigKeys);
+    assert.strictEqual(body.config.sqlServerOnly, false);
     assert.equal(
       Object.keys(body.config).length,
       expectedConfigKeys.length,

@@ -1,4 +1,5 @@
 import { DataTypes } from 'sequelize';
+import ensureJson from '../models/ensure-json.js';
 
 export default function (sequelize) {
   const ConnectionAccesses = sequelize.define(
@@ -25,6 +26,22 @@ export default function (sequelize) {
         type: DataTypes.STRING,
         allowNull: false,
       },
+      groupName: {
+        type: DataTypes.STRING(80),
+      },
+      databaseName: DataTypes.STRING(128),
+      databasePermissions: {
+        type: DataTypes.JSON,
+        get() {
+          const permissions = ensureJson(
+            this.getDataValue('databasePermissions')
+          );
+          return Array.isArray(permissions) ? permissions : null;
+        },
+      },
+      databasePrincipal: DataTypes.STRING(64),
+      databaseGrantKey: DataTypes.STRING(64),
+      defaultGroupKey: DataTypes.STRING(64),
       // Number of seconds connection access is valid from creation
       // Used to set expiryDate
       duration: {

@@ -44,7 +44,9 @@ class ConnectionClients {
   async createNew(connection, user) {
     const connectionClient = new ConnectionClient(connection, user);
     await connectionClient.connect();
-    connectionClient.scheduleCleanupInterval();
+    connectionClient.scheduleCleanupInterval(undefined, undefined, () =>
+      this.disconnectForId(connectionClient.id)
+    );
     this.connectionClients.push(connectionClient);
     return this.getOneById(connectionClient.id);
   }

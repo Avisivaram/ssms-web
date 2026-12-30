@@ -7,9 +7,12 @@ class Batches {
    * @param {import('../sequelize-db')} sequelizeDb
    * @param {import('../lib/config')} config
    */
-  constructor(sequelizeDb, config) {
+  constructor(sequelizeDb, config, statements, auditEvents) {
     this.sequelizeDb = sequelizeDb;
     this.config = config;
+    this.statements = statements;
+    this.auditEvents = auditEvents;
+    this.activeExecutions = new Map();
   }
 
   async findOneById(id) {
@@ -20,16 +23,7 @@ class Batches {
     batch = batch.toJSON();
     batch.chart = ensureJson(batch.chart);
 
-    const statements = await this.sequelizeDb.Statements.findAll({
-      where: { batchId: id },
-      order: [['sequence', 'ASC']],
-    });
-    batch.statements = statements.map((s) => {
-      s = s.toJSON();
-      s.columns = ensureJson(s.columns);
-      s.error = ensureJson(s.error);
-      return s;
-    });
+    batch.statements = await this.statements.findAllByBatchId(id);
 
     return batch;
   }
@@ -67,7 +61,9 @@ class Batches {
       let statements = await this.sequelizeDb.Statements.findAll({
         where: { batchId: batchIds },
       });
-      statements = statements.map((statement) => statement.toJSON());
+      statements = statements.map((statement) =>
+        this.statements.serialize(statement)
+      );
       const statementsByBatchId = _.groupBy(statements, 'batchId');
       batches.forEach((batch) => {
         batch.statements = statementsByBatchId[batch.id];
@@ -85,10 +81,11 @@ class Batches {
 
   /**
    * Create a new batch (and statements)
-   * selectedText is parsed out into statements
+   * selectedText is parsed out into statements unless it must run as one batch
    * @param {object} batch
+   * @param {string} driver
    */
-  async create(batch) {
+  async create(batch, driver, auditEventId, databaseName) {
     let createdBatch;
 
     const queryText = batch.selectedText || batch.batchText;
@@ -99,10 +96,21 @@ class Batches {
     let error;
     let statementTexts = [queryText];
     try {
-      statementTexts = sqlLimiter
-        .getStatements(queryText)
-        .map((s) => sqlLimiter.removeTerminator(s))
-        .filter((s) => s && s.trim() !== '');
+      const statements = sqlLimiter.getStatementClasses(queryText);
+      const hasSqlServerDeclaration =
+        (driver === 'sqlserver' || driver === 'sqlserver-windows') &&
+        statements.some((statement) =>
+          statement.tokens.some(
+            (token) => token.type === 'keyword' && token.value === 'declare'
+          )
+        );
+      // SQL Server variables are batch-scoped, even on a persistent connection.
+      // Keep DECLARE and its references in the same request, including semicolons.
+      if (!hasSqlServerDeclaration) {
+        statementTexts = statements
+          .map((statement) => statement.toString(true))
+          .filter((text) => text.trim() !== '');
+      }
     } catch (e) {
       error = e;
     }
@@ -127,6 +135,26 @@ class Batches {
       });
 
       await this.sequelizeDb.Statements.bulkCreate(statements, { transaction });
+      if (auditEventId) {
+        await this.auditEvents.update(
+          { id: auditEventId },
+          {
+            batchId: createdBatch.id,
+            databaseName,
+            status: 'pending',
+            finishedAt: null,
+            httpStatus: null,
+          },
+          transaction
+        );
+        if (error) {
+          await this.auditEvents.settleBatch(
+            createdBatch.id,
+            { status: 'error', stopTime: new Date() },
+            transaction
+          );
+        }
+      }
     });
 
     return this.findOneById(createdBatch.id);
@@ -139,7 +167,15 @@ class Batches {
    * @param {data} data
    */
   async update(id, data) {
-    await this.sequelizeDb.Batches.update(data, { where: { id } });
+    await this.sequelizeDb.sequelize.transaction(async (transaction) => {
+      await this.sequelizeDb.Batches.update(data, {
+        where: { id },
+        transaction,
+      });
+      if (data.stopTime) {
+        await this.auditEvents.settleBatch(id, data, transaction);
+      }
+    });
     return this.findOneById(id);
   }
 }

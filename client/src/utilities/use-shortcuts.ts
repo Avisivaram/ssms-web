@@ -1,9 +1,8 @@
 import keymaster from 'keymaster';
 import { useEffect } from 'react';
 import {
-  connectConnectionClient,
   formatQuery,
-  runQuery,
+  runEditorQuery,
   saveQuery,
 } from '../stores/editor-actions';
 
@@ -18,7 +17,7 @@ function useShortcuts() {
       return false;
     });
     keymaster('ctrl+return, command+return', (e: any) => {
-      connectConnectionClient().then(() => runQuery());
+      runEditorQuery();
       return false;
     });
     keymaster('shift+return', (e: any) => {

@@ -1,11 +1,16 @@
 import { ConnectionSchema, Schema, SchemaTable } from '../types';
 
-function searchTables(tables: SchemaTable[], searchRegEx: RegExp) {
+function searchTables(
+  tables: SchemaTable[],
+  searchRegEx: RegExp,
+  includeColumns: boolean
+) {
   const res: SchemaTable[] = [];
   tables.forEach((table) => {
     if (
       searchRegEx.test(table.name) ||
-      table.columns.some((col) => searchRegEx.test(col.name))
+      (includeColumns &&
+        table.columns.some((col) => searchRegEx.test(col.name)))
     ) {
       res.push(table);
     }
@@ -20,10 +25,19 @@ function searchTables(tables: SchemaTable[], searchRegEx: RegExp) {
  */
 export default function searchSchemaInfo(
   connectionSchema: ConnectionSchema,
-  search: string
+  search: string,
+  { includeColumns = true } = {}
 ) {
   const filteredSchemas: Schema[] = [];
-  const searchRegEx = new RegExp(search, 'i');
+  let searchRegEx: RegExp;
+  try {
+    searchRegEx = new RegExp(search, 'i');
+  } catch {
+    searchRegEx = new RegExp(
+      search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+      'i'
+    );
+  }
 
   if (connectionSchema.schemas) {
     connectionSchema.schemas.forEach((schema) => {
@@ -32,9 +46,20 @@ export default function searchSchemaInfo(
         const filteredSchema = { ...schema, tables: [...schema.tables] };
         filteredSchemas.push(filteredSchema);
       } else {
-        const filteredTables = searchTables(schema.tables, searchRegEx);
-        const filteredSchema = { ...schema, tables: filteredTables };
-        if (filteredSchema.tables.length > 0) {
+        const filteredTables = searchTables(
+          schema.tables,
+          searchRegEx,
+          includeColumns
+        );
+        const procedures = schema.procedures?.filter((name) =>
+          searchRegEx.test(name)
+        );
+        const filteredSchema = {
+          ...schema,
+          tables: filteredTables,
+          procedures,
+        };
+        if (filteredTables.length || procedures?.length) {
           filteredSchemas.push(filteredSchema);
         }
       }
@@ -43,7 +68,11 @@ export default function searchSchemaInfo(
   }
 
   if (connectionSchema.tables) {
-    const filteredTables = searchTables(connectionSchema.tables, searchRegEx);
+    const filteredTables = searchTables(
+      connectionSchema.tables,
+      searchRegEx,
+      includeColumns
+    );
     return { tables: filteredTables } as ConnectionSchema;
   }
 

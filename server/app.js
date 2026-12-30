@@ -14,13 +14,20 @@ import Webhooks from './lib/webhooks.js';
 import bodyParser from 'body-parser';
 import favicon from 'serve-favicon';
 import passport from 'passport';
-import authStrategies from './auth-strategies/index.js';
+import authStrategies, {
+  enforceSingleBrowserSession,
+} from './auth-strategies/index.js';
 import sessionlessAuth from './middleware/sessionless-auth.js';
+import {
+  requireActiveBrowserTab,
+  requireActiveDownloadTab,
+} from './middleware/browser-tab.js';
 import ResponseUtils from './lib/response-utils.js';
 import expressPinoLogger from 'express-pino-logger';
 import serverDirname from './server-dirname.cjs';
 import routePasswordReset from './routes/password-reset.js';
 import routeSignout from './routes/signout.js';
+import routeBrowserTab from './routes/browser-tab.js';
 import routeSignup from './routes/signup.js';
 import routeSignin from './routes/signin.js';
 import routeGoogleAuth from './routes/google-auth.js';
@@ -30,6 +37,7 @@ import routeStatementResults from './routes/statement-results.js';
 import routeQueries from './routes/queries.js';
 import routeDrivers from './routes/drivers.js';
 import routeUsers from './routes/users.js';
+import routeUserGroups from './routes/user-groups.js';
 import routeConnections from './routes/connections.js';
 import routeConnectionAccesses from './routes/connection-accesses.js';
 import routeConnectionClients from './routes/connection-clients.js';
@@ -41,6 +49,8 @@ import routeTags from './routes/tags.js';
 import routeFormatSql from './routes/format-sql.js';
 import routeServiceTokens from './routes/service-tokens.js';
 import routeBatches from './routes/batches.js';
+import routeAuditEvents from './routes/audit-events.js';
+import routeEditorWorkspace from './routes/editor-workspace.js';
 import routeStatements from './routes/statements.js';
 import routeApp from './routes/app.js';
 
@@ -87,6 +97,13 @@ async function makeApp(config, models) {
         'req.remotePort',
       ],
       remove: true,
+    },
+    serializers: {
+      req(req) {
+        if (req.url)
+          req.url = req.url.replace(/([?&]_browserTab=)[^&]*/g, '$1[redacted]');
+        return req;
+      },
     },
   });
 
@@ -205,12 +222,14 @@ async function makeApp(config, models) {
   await authStrategies(config, models);
   app.use(passport.initialize());
   app.use(passport.session());
+  app.use(enforceSingleBrowserSession);
 
   /*  Routes
   ============================================================================= */
   const preAuthRouters = [
     routePasswordReset,
     routeSignout,
+    routeBrowserTab,
     routeSignup,
     routeSignin,
     routeGoogleAuth,
@@ -226,18 +245,25 @@ async function makeApp(config, models) {
   // These attempt to authenticate the request based on information passed every request
   // They do not persist a session
   app.use(sessionlessAuth);
+  app.use(baseUrl + '/api', (req, res, next) =>
+    req.path === '/app' ? next() : requireActiveBrowserTab(req, res, next)
+  );
+  app.use(baseUrl + '/statement-results', requireActiveDownloadTab);
 
   const authRequiredRouters = [
     routeStatementResults,
     routeQueries,
     routeDrivers,
     routeUsers,
+    routeUserGroups,
     routeConnections,
     routeConnectionAccesses,
     routeConnectionClients,
     routeConnectionSchema,
     routeTestConnection,
     routeQueryHistory,
+    routeAuditEvents,
+    routeEditorWorkspace,
     routeSchemaInfo,
     routeTags,
     routeFormatSql,

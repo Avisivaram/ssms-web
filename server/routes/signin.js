@@ -15,6 +15,16 @@ const router = express.Router();
  */
 function handleSignin(req, res, next) {
   const { config, body } = req;
+  const userId = body.userId ?? body.email;
+  const hasCredentials =
+    typeof userId === 'string' &&
+    Boolean(userId.trim()) &&
+    typeof body.password === 'string' &&
+    Boolean(body.password);
+  if (hasCredentials) {
+    // The existing Passport strategies use the legacy email field as the login key.
+    body.email = userId.trim();
+  }
 
   /**
    * A custom passport authenticate handler to control shape of response
@@ -41,15 +51,14 @@ function handleSignin(req, res, next) {
   }
 
   if (
-    body.email &&
-    body.password &&
+    hasCredentials &&
     config.get('ldapAuthEnabled') &&
     body.email.indexOf('@') < 0
   ) {
     return passport.authenticate('ldapauth', handleAuth)(req, res, next);
   }
 
-  if (body.email && body.password && !config.get('userpassAuthDisabled')) {
+  if (hasCredentials && !config.get('userpassAuthDisabled')) {
     return passport.authenticate('local', handleAuth)(req, res, next);
   }
 

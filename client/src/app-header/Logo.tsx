@@ -1,12 +1,17 @@
+import DatabaseOutlineIcon from 'mdi-react/DatabaseOutlineIcon';
 import React from 'react';
+import { APP_NAME } from '../app-name';
 import styles from './Logo.module.css';
 
-/**
- * A blue block that stretches beyond the padding in AppHeader
- * It could show a logo someday, or maybe be a primary button if it did some action
- */
 function Logo() {
-  return <div className={styles.logo}>SQLPad</div>;
+  return (
+    <div className={styles.logo}>
+      <span className={styles.mark} aria-hidden="true">
+        <DatabaseOutlineIcon size={23} />
+      </span>
+      {APP_NAME}
+    </div>
+  );
 }
 
 export default Logo;

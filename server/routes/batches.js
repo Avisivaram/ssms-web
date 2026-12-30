@@ -6,6 +6,7 @@ import { cancelBatch } from '../lib/cancel-batch.js';
 import wrap from '../lib/wrap.js';
 import mustHaveConnectionAccess from '../middleware/must-have-connection-access.js';
 import express from 'express';
+import { auditOperation } from '../middleware/audit-operation.js';
 const router = express.Router();
 
 /**
@@ -23,7 +24,37 @@ async function create(req, res) {
     batchText,
     selectedText,
     chart,
+    downloadRows,
   } = body;
+
+  const sqlText = selectedText || batchText;
+  if (typeof sqlText !== 'string' || !sqlText.trim()) {
+    return res.utils.error('Enter SQL to execute.');
+  }
+  const connection = await models.getQueryConnection(connectionId, user);
+  if (!connection) {
+    return res.utils.notFound();
+  }
+  if (downloadRows !== undefined) {
+    if (!config.get('allowCsvDownload')) return res.utils.forbidden();
+    if (
+      !['1000', 'all', 'excel'].includes(downloadRows) ||
+      !['sqlserver', 'sqlserver-windows'].includes(connection.driver)
+    ) {
+      return res.utils.error('Choose a valid SQL Server download mode.');
+    }
+  }
+  if (config.get('sqlServerOnly') && connectionClientId) {
+    const client = models.connectionClients.getOneById(connectionClientId);
+    if (
+      !client ||
+      client.user.id !== user.id ||
+      client.connection.id !== connectionId ||
+      client.connection.databasePrincipal !== connection.databasePrincipal
+    ) {
+      return res.utils.forbidden();
+    }
+  }
 
   const batch = {
     queryId,
@@ -36,8 +67,13 @@ async function create(req, res) {
     userId: user.id,
   };
 
-  const connection = await models.connections.findOneById(connectionId);
-  const newBatch = await models.batches.create(batch);
+  const newBatch = await models.batches.create(
+    batch,
+    connection.driver,
+    req.auditEventId,
+    connection.database || null
+  );
+  req.auditBatchLinked = true;
 
   webhooks.batchCreated(user, connection, newBatch);
   for (const statement of newBatch.statements) {
@@ -56,16 +92,46 @@ async function create(req, res) {
         newBatch.id
       ).catch((error) => appLog.error(error));
     }
-    executeBatch(config, models, webhooks, newBatch.id).catch((error) =>
-      appLog.error(error)
-    );
+    const controller =
+      connection.supportsCancellation && !connection.isAsynchronous
+        ? new AbortController()
+        : undefined;
+    if (controller) {
+      models.batches.activeExecutions.set(newBatch.id, controller);
+    }
+    executeBatch(
+      config,
+      models,
+      webhooks,
+      newBatch.id,
+      controller?.signal,
+      downloadRows
+    )
+      .catch(async (error) => {
+        appLog.error(error);
+        await models.auditEvents.update(
+          { id: req.auditEventId, status: 'pending' },
+          { status: 'error', finishedAt: new Date() }
+        );
+      })
+      .catch(() =>
+        appLog.error(
+          { auditEventId: req.auditEventId },
+          'Could not finalize query audit event'
+        )
+      )
+      .finally(() => models.batches.activeExecutions.delete(newBatch.id));
   }
 
-  return res.utils.data(newBatch);
+  return res.utils.data({
+    ...newBatch,
+    supportsCancellation: connection.supportsCancellation,
+  });
 }
 
 router.post(
   '/api/batches',
+  auditOperation((req) => (req.body?.selectedText ? 'run_selection' : 'run')),
   mustBeAuthenticated,
   mustHaveConnectionAccess,
   wrap(create)
@@ -138,7 +204,25 @@ async function batchToReq(req, res, next) {
  * @param {Res} res
  */
 async function getBatch(req, res) {
-  return res.utils.data(req.batch);
+  const { batch, models } = req;
+  if (
+    batch.status === 'started' &&
+    models.batches.activeExecutions.has(batch.id)
+  ) {
+    return res.utils.data({ ...batch, supportsCancellation: true });
+  }
+  if (
+    (batch.status === 'cancelled' || batch.status === 'error') &&
+    batch.connectionClientId
+  ) {
+    const client = models.connectionClients.getOneById(
+      batch.connectionClientId
+    );
+    if (!client?.isConnected()) {
+      return res.utils.data({ ...batch, databaseSessionEnded: true });
+    }
+  }
+  return res.utils.data(batch);
 }
 
 router.get(
@@ -174,35 +258,30 @@ router.get(
  * @param {Res} res
  */
 async function cancel(req, res) {
-  const { models, appLog, webhooks, body } = req;
+  const { models, webhooks, batch } = req;
+  const controller = models.batches.activeExecutions.get(batch.id);
+  if (controller) {
+    controller.abort();
+    return res.utils.data(batch);
+  }
 
-  const { connectionId } = body;
-
-  const id = req.params.batchId;
-
-  const connection = await models.connections.findOneById(connectionId);
-  const batch = await models.batches.findOneById(id);
-
-  if (batch.status !== 'error') {
-    if (!connection.isAsynchronous) {
-      return res.utils.error(
-        'Cancel batch is only available to drivers that support cancellation'
-      );
-    }
-
-    await cancelBatch(models, webhooks, batch.id).catch((error) =>
-      appLog.error(error)
+  const connection = await models.connections.findOneById(batch.connectionId);
+  if (!connection?.supportsCancellation) {
+    return res.utils.error(
+      'Cancel batch is only available to drivers that support cancellation'
     );
   }
-  const updatedBatch = await models.batches.findOneById(id);
-  appLog.trace(updatedBatch);
-  return res.utils.data(updatedBatch);
+
+  if (connection.isAsynchronous && batch.status === 'started') {
+    await cancelBatch(models, webhooks, batch.id);
+  }
+  return res.utils.data(await models.batches.findOneById(batch.id));
 }
 
 router.put(
   '/api/batches/:batchId/cancel',
+  auditOperation('cancel_request'),
   mustBeAuthenticated,
-  mustHaveConnectionAccess,
   batchToReq,
   wrap(cancel)
 );

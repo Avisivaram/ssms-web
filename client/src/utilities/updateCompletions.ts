@@ -1,5 +1,6 @@
 import * as ace from 'ace-builds/src-noconflict/ace';
 import 'ace-builds/src-min-noconflict/ext-language_tools';
+import escapeRegExp from 'lodash/escapeRegExp';
 import { ConnectionSchema } from '../types';
 
 export default updateCompletions;
@@ -52,6 +53,7 @@ type AceCompletion = {
   name: string;
   // Original value to complete. Used by Ace.
   value: string;
+  caption?: string;
   // Higher the score the more relevant. Used by Ace
   score: number;
   // Greyed out text to show in prompt. Used by Ace
@@ -60,6 +62,16 @@ type AceCompletion = {
   schemaCompletion?: AceCompletion;
   columnCompletions?: AceCompletion[];
 };
+
+function quoteSqlServerIdentifier(name: string) {
+  return `[${name.replace(/\]/g, ']]')}]`;
+}
+
+function unquoteSqlServerIdentifiers(sql: string) {
+  return sql.replace(/\[((?:[^\]]|\]\])*)\]/g, (_, name: string) =>
+    name.replace(/\]\]/g, ']')
+  );
+}
 
 /**
  * Updates global completions for ace editors in use.
@@ -121,10 +133,20 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
           columnCompletions,
         };
 
+        tablePatterns.push(`${schema.name}.${table.name}`);
         tablePatterns.push(table.name);
-        tablePatterns.push(`${schema.name}\\.${table.name}`);
 
-        initialTableWantedSuggestions.push(tableCompletion);
+        initialTableWantedSuggestions.push(
+          connectionSchema.isSqlServer
+            ? {
+                ...tableCompletion,
+                caption: `${schema.name}.${table.name}`,
+                value: `${quoteSqlServerIdentifier(
+                  schema.name
+                )}.${quoteSqlServerIdentifier(table.name)}`,
+              }
+            : tableCompletion
+        );
         if (!tablesBySchema[schemaCompletion.name]) {
           tablesBySchema[schemaCompletion.name] = [];
         }
@@ -166,7 +188,10 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
   // Create a big regex for table patterns to find tables
   // This regex is /\b(table1|schema.table1|table2|schema.table2)\b/
   // \b indicates a boundary, the parens and pipes mean "one of these values"
-  const tableRegex = new RegExp(`\\b(${tablePatterns.join('|')})\\b`, 'gi');
+  const tableRegex = new RegExp(
+    `\\b(${tablePatterns.map(escapeRegExp).join('|')})\\b`,
+    'gi'
+  );
 
   const keywordsRegex = /\b(from|join|select|where|group|having|on)\b/gi;
 
@@ -184,7 +209,7 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
       editor: any,
       session: any,
       pos: any,
-      prefix: any,
+      prefix: string,
       callback: any
     ) {
       // get tokens leading up to the cursor to figure out context
@@ -223,33 +248,30 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
       debug(`Want ${wanted} because keyword: ${priorKeyword}`);
 
       const currentLine: string = session.getDocument().getLine(pos.row);
-      const currentTokens = currentLine
-        .slice(0, pos.column)
-        .split(/\s+/)
-        .map((t) => t.toLowerCase());
-      const precedingToken = currentTokens[currentTokens.length - 1];
-
-      // If precedingToken contains a dot, derive the dottedIdentifier to use to look up matches
-      // precedingToken will have trailing dot ie `schema.table.`
-      // dottedIdenfier is converted to `schema.table`
-      let dottedIdentifier;
-      if (precedingToken.indexOf('.') >= 0) {
-        dottedIdentifier = precedingToken.substring(
-          0,
-          precedingToken.length - 1
-        );
-      }
+      // Ace passes the part being typed as the prefix. Keep the full qualifier
+      // when filtering e.g. Sales.Or, including bracketed names like [Sales].
+      const qualifier = currentLine
+        .slice(0, pos.column - prefix.length)
+        .match(/((?:(?:\[(?:[^\]]|\]\])*\]|[\p{L}\p{N}_$#@-]+)\.)+)$/u)?.[1];
+      const dottedIdentifier = qualifier
+        ? unquoteSqlServerIdentifiers(qualifier.slice(0, -1)).toLowerCase()
+        : undefined;
 
       // If could not derive what is wanted do not send suggestions
       if (wanted === '') {
-        return;
+        // Ace must get a callback or it can stay stuck waiting for suggestions.
+        return callback(null, []);
       }
 
       // The suggestions below require knowing what tables are referenced in the query
       // Try and derive based on basic matching
       // figure out if there are any schemas/tables referenced in query
+      const query = session.getValue();
+      const lookupQuery = connectionSchema.isSqlServer
+        ? unquoteSqlServerIdentifiers(query)
+        : query;
       const allTokens: Set<string> = new Set(
-        session.getValue().toLowerCase().match(tableRegex)
+        lookupQuery.toLowerCase().match(tableRegex)
       );
 
       // First find any references of schemas or tables in tokens
@@ -315,7 +337,7 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
       // At this point the only thing we can suggest on would be tables for a schema.
       // Column suggestions are not wanted.
       if (dottedIdentifier && wanted === 'TABLE') {
-        return callback(null, tablesBySchema[dottedIdentifier]);
+        return callback(null, tablesBySchema[dottedIdentifier] ?? []);
       }
 
       // If dottedIdenfier and wanting a column, show suggestions for the following completions
@@ -379,7 +401,7 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
       }
 
       // This should not be reached but just in case
-      return callback(null, null);
+      return callback(null, []);
     },
   };
 

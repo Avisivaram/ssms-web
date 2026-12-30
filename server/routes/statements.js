@@ -65,7 +65,15 @@ async function getStatementResults(req, res) {
     return res.utils.forbidden();
   }
 
-  const rows = await models.statements.getStatementResults(statement.id);
+  const index = Number(req.query.resultSet ?? 0);
+  if (
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index > (statement.additionalResults?.length ?? 0)
+  ) {
+    return res.utils.notFound();
+  }
+  const rows = await models.statements.getStatementResults(statement.id, index);
   return res.utils.data(rows);
 }
 

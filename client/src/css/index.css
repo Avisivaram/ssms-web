@@ -1,34 +1,42 @@
 /* variables
 ============================================================================ */
 :root {
-  /* 
-    These REFERENCE are various colors that were sprinkled throughout
-    They are kept around for reference until colors settle
-  */
-  --REFERENCE-link-color: #00b7ff;
-  --REFERENCE-button-border-color: #40a9ff;
-  --REFERENCE-button-active-color: #096dd9;
-  --REFERENCE-primary-color: #1890ff;
+  --font-ui: Geist, system-ui, 'Segoe UI', sans-serif;
+  --font-code: 'Geist Mono', 'Cascadia Mono', Consolas, Menlo, monospace;
+  --ink-color: #23364d;
+  --surface-muted: #f4f7fb;
+  --toolbar-bg-color: #eaf0f8;
+  --table-alt-row-bg-color: #f5f8fc;
+  --border-color: #ccd7e5;
 
-  --toolbar-bg-color: #f4f4f4;
-  --table-alt-row-bg-color: #fafafa;
+  --primary-color: #164d86;
+  --primary-dark-color: #103d70;
+  --primary-light-color: #205e9b;
+  --primary-darkest-color: #102a4c;
+  --primary-focus: #216ab0;
+  --primary-color-30: rgba(22, 77, 134, 0.3);
+  --primary-color-90: rgba(22, 77, 134, 0.9);
 
-  --primary-color: hsl(209, 100%, 55%);
-  --primary-dark-color: hsl(209, 100%, 42%);
-  --primary-light-color: hsl(209, 100%, 63%);
-  --primary-darkest-color: hsl(209, 50%, 25%);
-  --primary-focus: hsl(215, 100%, 25%);
+  --accent-color: #c91f39;
+  --error-color: #a11930;
+  --secondary-color: #b51f35;
+  --secondary-dark-color: #8e1328;
+  --secondary-color-90: rgba(181, 31, 53, 0.9);
+  --secondary-color-75: rgba(181, 31, 53, 0.75);
+  --secondary-color-30: rgba(181, 31, 53, 0.3);
 
-  --primary-color-30: rgba(24, 143, 255, 0.3);
-  --primary-color-90: rgba(24, 144, 255, 0.9);
-
-  --secondary-color: rgb(250, 50, 173);
-  --secondary-dark-color: hsl(323, 100%, 50%);
-  --secondary-color-90: rgba(250, 50, 173, 0.9);
-  --secondary-color-75: rgba(250, 50, 173, 0.75);
-  --secondary-color-30: rgba(250, 50, 173, 0.3);
-
-  --border: 1px solid rgba(0, 0, 0, 0.15);
+  --border: 1px solid var(--border-color);
+  --radius-control: 9px;
+  --radius-panel: 14px;
+  --radius-card: 20px;
+  --panel-shadow: 0 12px 38px #102a4c0d;
+  --brand-glow: radial-gradient(
+    ellipse at center,
+    var(--primary-dark-color),
+    var(--primary-darkest-color) 76%
+  );
+  --brand-grid: linear-gradient(#91b7df20 1px, transparent 1px),
+    linear-gradient(90deg, #91b7df20 1px, transparent 1px);
 
   --box-shadow-1: 0px 2px 1px -1px rgba(0, 0, 0, 0.2),
     0px 1px 1px 0px rgba(0, 0, 0, 0.14), 0px 1px 3px 0px rgba(0, 0, 0, 0.12);
@@ -39,13 +47,25 @@
 
 /* core styles
 ============================================================================ */
+body {
+  color: var(--ink-color);
+  font-family: var(--font-ui);
+  background: var(--surface-muted);
+}
+
 a {
   color: var(--primary-color);
 }
 a:hover,
 a:active,
 a:focus {
+  color: var(--primary-dark-color);
   text-decoration: none;
+}
+
+::selection {
+  color: white;
+  background: var(--primary-color);
 }
 
 button,
@@ -109,8 +129,14 @@ input {
 
 /*  Utilities
 ============================================================================ */
-.monospace-font {
-  font-family: Monaco, Consolas, 'Andale Mono', 'DejaVu Sans Mono', monospace;
+code,
+kbd,
+pre,
+samp,
+.monospace-font,
+body .ace_editor {
+  font-family: var(--font-code);
+  font-variant-ligatures: none;
 }
 
 .truncate {
@@ -148,7 +174,7 @@ input {
   font-size: 1.3rem;
   padding: 16px;
   text-align: center;
-  color: hsl(323, 100%, 42%);
+  color: var(--error-color);
 }
 
 .sp-info {
@@ -174,7 +200,7 @@ input {
   font-size: 1.3rem;
   padding: 16px;
   text-align: center;
-  color: hsl(323, 100%, 42%);
+  color: var(--error-color);
 }
 
 .sp-info-block {

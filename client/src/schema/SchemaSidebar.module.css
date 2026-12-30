@@ -1,8 +1,7 @@
 .schemaItem {
   font-size: 12px;
   line-height: 22px;
-  font-family: Monaco, Menlo, 'Ubuntu Mono', Consolas, source-code-pro,
-    monospace;
+  font-family: var(--font-code);
   cursor: default;
   white-space: nowrap;
   overflow: hidden;
@@ -14,7 +13,22 @@
 }
 
 .expandable:hover {
-  background-color: #f4f4f4;
+  background-color: var(--toolbar-bg-color);
+}
+
+.rowButton {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-align: left;
+}
+
+.rowButton:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
 }
 
 .schemaSpinner {

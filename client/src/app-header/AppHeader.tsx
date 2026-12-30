@@ -7,29 +7,22 @@ import QueryListButton from './QueryListButton';
 import ToolbarNewQueryButton from './ToolbarNewQueryButton';
 import AppHeaderSpacer from './AppHeaderSpacer';
 import AppHeaderUser from './AppHeaderUser';
+import styles from './AppHeader.module.css';
 
 function Appheader() {
   return (
-    <div
-      style={{
-        width: '100%',
-        color: '#fff',
-        backgroundColor: 'rgba(0, 0, 0, 0.84)',
-        padding: 6,
-        borderBottom: '1px solid rgb(204, 204, 204)',
-      }}
-    >
-      <div style={{ display: 'flex' }}>
-        <Logo />
+    <header className={styles.header}>
+      <Logo />
+      <nav className={styles.navigation} aria-label="Workspace">
         <QueryListButton />
         <ToolbarNewQueryButton />
         <HistoryButton />
         <AppHeaderAdminSection />
-        <AppHeaderSpacer grow />
-        <AppHeaderUser />
-        <AppMenu />
-      </div>
-    </div>
+      </nav>
+      <AppHeaderSpacer grow />
+      <AppHeaderUser />
+      <AppMenu />
+    </header>
   );
 }
 

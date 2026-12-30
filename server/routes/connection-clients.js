@@ -3,6 +3,7 @@ import mustBeAdmin from '../middleware/must-be-admin.js';
 import mustBeAuthenticated from '../middleware/must-be-authenticated.js';
 import wrap from '../lib/wrap.js';
 import express from 'express';
+import { auditOperation } from '../middleware/audit-operation.js';
 const router = express.Router();
 
 /**
@@ -80,15 +81,26 @@ async function createConnectionClient(req, res) {
     return res.utils.error('connectionId required');
   }
 
-  const connection = await models.connections.findOneById(connectionId);
+  const connection = await models.getQueryConnection(connectionId, user);
   if (!connection) {
     return res.utils.error('connectionId invalid');
+  }
+  if (
+    req.config.get('sqlServerOnly') &&
+    !models.connectionAccesses.hasFullDatabaseAccess(user) &&
+    !(await models.connectionAccesses.findActiveForConnectionAndUser(
+      connectionId,
+      user
+    ))
+  ) {
+    return res.utils.forbidden();
   }
 
   // Return connection client error as it may contain details as to why connection failed (potentially db config related)
   // TODO - Use specific Error for SQL/connection to distinguish between database error and application error
   let connectionClient;
   try {
+    await req.startAuditedOperation();
     connectionClient = await models.connectionClients.createNew(
       connection,
       user
@@ -108,6 +120,7 @@ async function createConnectionClient(req, res) {
 
 router.post(
   '/api/connection-clients',
+  auditOperation('open_session'),
   mustBeAuthenticated,
   wrap(createConnectionClient)
 );
@@ -134,6 +147,19 @@ async function keepAliveConnectionClient(req, res) {
 
   if (!allowed) {
     return res.utils.forbidden();
+  }
+
+  if (models.connectionAccesses.usesDatabaseGrants()) {
+    const { id, databasePrincipal } = connectionClient.connection;
+    const current = await models.getQueryConnection(id, user);
+    if (!current || current.databasePrincipal !== databasePrincipal) {
+      if (!connectionClient.activeQueries) {
+        await models.connectionClients.disconnectForId(
+          params.connectionClientId
+        );
+      }
+      return res.utils.notFound();
+    }
   }
 
   const keptAlive = connectionClient.keepAlive();
@@ -171,6 +197,8 @@ async function disconnectConnectionClient(req, res) {
   const connectionClient = models.connectionClients.getOneById(
     params.connectionClientId
   );
+
+  if (!connectionClient) return res.utils.notFound();
 
   // Only the owner of the connection or admin can disconnect the client
   const allowed = connectionClient.user.id === user.id || user.role === 'admin';

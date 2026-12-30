@@ -1,3 +1,4 @@
+import { APP_NAME } from '../app-name';
 import { useSessionQueryName } from '../stores/editor-store';
 
 /**
@@ -7,7 +8,7 @@ import { useSessionQueryName } from '../stores/editor-store';
  */
 function DocumentTitle({ queryId }: { queryId: string }) {
   const queryName = useSessionQueryName();
-  const title = queryId === '' ? 'New query' : queryName;
+  const title = `${queryId === '' ? 'New query' : queryName} - ${APP_NAME}`;
 
   if (document.title !== title) {
     document.title = title;

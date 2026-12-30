@@ -5,7 +5,7 @@ import IncompleteDataNotification from '../common/IncompleteDataNotification';
 import QueryResultRunning from '../common/QueryResultRunning';
 import SqlpadTauChart from '../common/SqlpadTauChart';
 import { exportPng } from '../common/tauChartRef';
-import { loadQuery, runQuery } from '../stores/editor-actions';
+import { openStandaloneQuery } from '../stores/editor-actions';
 import {
   useLastStatementId,
   useSessionChartFields,
@@ -19,6 +19,8 @@ import {
   useStatementStatus,
 } from '../stores/editor-store';
 import { api } from '../utilities/api';
+import { APP_NAME } from '../app-name';
+import styles from './StandaloneQuery.module.css';
 
 type Props = {
   queryId: string;
@@ -38,12 +40,10 @@ function QueryChartOnly() {
   const status = useStatementStatus(statementId);
   const { data: rows } = api.useStatementResults(statementId, status);
 
-  useEffect(() => {
-    loadQuery(queryId).then(() => runQuery());
-  }, [queryId]);
+  useEffect(() => openStandaloneQuery(queryId), [queryId]);
 
   useEffect(() => {
-    document.title = 'SQLPad';
+    document.title = APP_NAME;
   }, []);
 
   const chart = useMemo(() => {
@@ -55,14 +55,7 @@ function QueryChartOnly() {
 
   if (isRunning || rowCount === undefined) {
     return (
-      <div
-        style={{
-          display: 'flex',
-          height: '100vh',
-          width: '100%',
-          flexDirection: 'column',
-        }}
-      >
+      <div className={styles.page}>
         <QueryResultRunning />
       </div>
     );
@@ -73,18 +66,10 @@ function QueryChartOnly() {
   };
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        height: '100vh',
-        width: '100%',
-        flexDirection: 'column',
-        padding: '16px',
-      }}
-    >
-      <div style={{ height: '50px' }}>
-        <span style={{ fontSize: '1.5rem' }}>{name || ''}</span>
-        <div style={{ float: 'right' }}>
+    <div className={styles.page}>
+      <div className={styles.header}>
+        {name && <h1 className={styles.title}>{name}</h1>}
+        <div className={styles.actions}>
           {incomplete && <IncompleteDataNotification />}
           <ExportButton
             statementId={statementId}
@@ -92,7 +77,7 @@ function QueryChartOnly() {
           />
         </div>
       </div>
-      <div style={{ height: '100%', display: 'flex' }}>
+      <div className={styles.panel}>
         <SqlpadTauChart
           queryId={queryId}
           chartConfiguration={chart}

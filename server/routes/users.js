@@ -2,6 +2,7 @@ import '../typedefs.js';
 import mustBeAdmin from '../middleware/must-be-admin.js';
 import mustBeAuthenticated from '../middleware/must-be-authenticated.js';
 import wrap from '../lib/wrap.js';
+import { isValidGroupName } from '../lib/user-group.js';
 import express from 'express';
 const router = express.Router();
 
@@ -37,18 +38,39 @@ async function listUsers(req, res) {
  * @param {Res} res
  */
 async function createUser(req, res) {
-  const { models, webhooks, body } = req;
+  const { models, webhooks, body, config } = req;
+  if (body.groupName !== undefined && !isValidGroupName(body.groupName)) {
+    return res.utils.error('Group name must contain 1 to 80 characters');
+  }
 
-  let user = await models.users.findOneByEmail(body.email);
-  if (user) {
-    return res.utils.error('user already exists');
+  // Keep the stored login key compatible with existing accounts and auth providers.
+  const userId = body.userId ?? body.email;
+  if (typeof userId !== 'string' || !userId.trim()) {
+    return res.utils.error('User ID is required');
+  }
+  if (config.get('userpassAuthDisabled') && body.password !== undefined) {
+    return res.utils.forbidden();
+  }
+  if (
+    body.password !== undefined &&
+    (typeof body.password !== 'string' || !body.password)
+  ) {
+    return res.utils.error(
+      'Enter a non-empty initial password or leave it unset'
+    );
+  }
+  const login = userId.trim().toLowerCase();
+  if (await models.users.findOneByEmail(login)) {
+    return res.utils.error('User ID already exists');
   }
 
   // Only accept certain fields
-  user = await models.users.create({
-    email: body.email.toLowerCase(),
+  const user = await models.users.create({
+    email: login,
+    password: body.password,
     ldapId: body.ldapId,
     role: body.role,
+    groupName: body.groupName?.trim(),
     name: body.name,
     data: body.data,
     syncAuthRole: Boolean(body.syncAuthRole),
@@ -74,22 +96,56 @@ async function getUser(req, res) {
  * @param {Res} res
  */
 async function updateUser(req, res) {
-  const { params, body, user, models } = req;
+  const { params, body, user, models, config } = req;
+  if (
+    config.get('userpassAuthDisabled') &&
+    (body.password !== undefined || body.passwordResetId !== undefined)
+  ) {
+    return res.utils.forbidden();
+  }
+  const { groupName } = body;
+  if (groupName !== undefined) {
+    if (user.role !== 'admin') {
+      return res.utils.forbidden();
+    }
+    if (!isValidGroupName(groupName)) {
+      return res.utils.error('Group name must contain 1 to 80 characters');
+    }
+  }
 
   // Users can update a subset of themselves
   if (user.id === params.id) {
-    const { name, email, password, ...rest } = body;
+    const {
+      name,
+      email,
+      userId,
+      password,
+      groupName: selfGroupName,
+      ...rest
+    } = body;
 
     if (Object.keys(rest).length > 0) {
       return res.utils.error(
-        'Only name, email, and password fields may be updated for self'
+        'Only name, User ID, password, and (for admins) group may be updated for self'
       );
+    }
+
+    const login = userId ?? email;
+    if (login !== undefined && (typeof login !== 'string' || !login.trim())) {
+      return res.utils.error('User ID is required');
+    }
+    if (login !== undefined) {
+      const existingUser = await models.users.findOneByEmail(login.trim());
+      if (existingUser && existingUser.id !== user.id) {
+        return res.utils.error('User ID already exists');
+      }
     }
 
     const updatedUser = await models.users.update(params.id, {
       name,
-      email,
+      email: login?.trim(),
       password,
+      groupName: selfGroupName?.trim(),
     });
     return res.utils.data(cleanUser(req, updatedUser));
   }
@@ -119,6 +175,7 @@ async function updateUser(req, res) {
 
   const update = {
     role,
+    groupName: groupName?.trim(),
     passwordResetId,
     name,
     email: typeof email === 'string' ? email.toLowerCase() : email,

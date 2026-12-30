@@ -143,6 +143,9 @@ async function loadSeedData(appLog, config, models) {
     'connections'
   );
   for (const connection of connections) {
+    if (!config.allowsDriver(connection.driver)) {
+      continue;
+    }
     const existing = await models.connections.findOneById(connection.id);
     if (existing) {
       await models.connections.update(existing.id, connection);

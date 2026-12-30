@@ -1,9 +1,13 @@
 import { MenuItem, MenuLink } from '@reach/menu-button';
 import DownloadIcon from 'mdi-react/DownloadIcon';
-import PropTypes from 'prop-types';
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import useAppContext from '../utilities/use-app-context';
+import { browserTabId } from '../utilities/browser-tab';
+import { downloadCsv } from '../utilities/csv-download';
+import downloadExcel from '../utilities/excel-download';
+import CsvDownloadDialog from './CsvDownloadDialog';
+import IconButton from './IconButton';
 import IconMenu from './IconMenu';
 
 type Ref = HTMLAnchorElement;
@@ -21,57 +25,85 @@ const NavigationLink = React.forwardRef<Ref, NavigationLinkProps>(
 
 function ExportButton({
   statementId,
+  resultSet = 0,
   onSaveImageClick,
 }: {
   statementId?: string;
+  resultSet?: number;
   onSaveImageClick?: () => void;
 }) {
   const { config } = useAppContext();
+  const [showCsvOptions, setShowCsvOptions] = useState(false);
+  const [excelPending, setExcelPending] = useState(false);
 
   if (!config || !statementId) {
     return null;
   }
 
   const { allowCsvDownload } = config;
+  const suffix = `?${new URLSearchParams({
+    resultSet: String(resultSet),
+    _browserTab: browserTabId,
+  })}`;
+  const csvDialog = showCsvOptions && (
+    <CsvDownloadDialog
+      onClose={() => setShowCsvOptions(false)}
+      onConfirm={(options) => {
+        setShowCsvOptions(false);
+        void downloadCsv(statementId, resultSet, options);
+      }}
+    />
+  );
 
-  const items = [];
-
-  if (onSaveImageClick) {
-    items.push(
-      <MenuItem key="png" onSelect={onSaveImageClick}>
-        png
-      </MenuItem>
+  if (!onSaveImageClick) {
+    if (!allowCsvDownload) return null;
+    return (
+      <>
+        <IconButton
+          tooltip="Download CSV"
+          aria-label="Download CSV"
+          onClick={() => setShowCsvOptions(true)}
+        >
+          <DownloadIcon aria-hidden="true" />
+        </IconButton>
+        {csvDialog}
+      </>
     );
   }
 
+  const items = [
+    <MenuItem key="png" onSelect={onSaveImageClick}>
+      png
+    </MenuItem>,
+  ];
+
   if (allowCsvDownload) {
     items.push(
-      <MenuLink
-        key="csv"
-        as={NavigationLink}
-        to={`/statement-results/${statementId}.csv`}
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        csv
-      </MenuLink>
+      <MenuItem key="csv" onSelect={() => setShowCsvOptions(true)}>
+        Download CSV
+      </MenuItem>
     );
     items.push(
-      <MenuLink
+      <MenuItem
         key="xlsx"
-        as={NavigationLink}
-        to={`/statement-results/${statementId}.xlsx`}
-        target="_blank"
-        rel="noopener noreferrer"
+        disabled={excelPending}
+        onSelect={async () => {
+          setExcelPending(true);
+          try {
+            await downloadExcel(statementId, resultSet);
+          } finally {
+            setExcelPending(false);
+          }
+        }}
       >
-        xlsx
-      </MenuLink>
+        {excelPending ? 'Preparing Excel…' : 'Download Excel (.xlsx)'}
+      </MenuItem>
     );
     items.push(
       <MenuLink
         key="json"
         as={NavigationLink}
-        to={`/statement-results/${statementId}.json`}
+        to={`/statement-results/${statementId}.json${suffix}`}
         target="_blank"
         rel="noopener noreferrer"
       >
@@ -80,18 +112,14 @@ function ExportButton({
     );
   }
 
-  if (items.length === 0) {
-    return null;
-  }
-
   return (
-    <IconMenu icon={<DownloadIcon aria-label="Download" />}>{items}</IconMenu>
+    <>
+      <IconMenu icon={<DownloadIcon />} aria-label="Download results">
+        {items}
+      </IconMenu>
+      {csvDialog}
+    </>
   );
 }
-
-ExportButton.propTypes = {
-  links: PropTypes.object,
-  onSaveImageClick: PropTypes.func,
-};
 
 export default ExportButton;

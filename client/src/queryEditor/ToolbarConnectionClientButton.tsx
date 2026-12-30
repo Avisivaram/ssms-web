@@ -2,6 +2,7 @@ import ConnectedIcon from 'mdi-react/ServerNetworkIcon';
 import DisconnectedIcon from 'mdi-react/ServerNetworkOffIcon';
 import React, { useState } from 'react';
 import IconButton from '../common/IconButton';
+import message from '../common/message';
 import {
   connectConnectionClient,
   disconnectConnectionClient,
@@ -9,6 +10,7 @@ import {
 import {
   useSessionConnectionClient,
   useSessionConnectionId,
+  useSessionIsRunning,
 } from '../stores/editor-store';
 import { api } from '../utilities/api';
 
@@ -16,6 +18,7 @@ function ToolbarConnectionClientButton() {
   const [fetching, setFetching] = useState(false);
   const connectionClient = useSessionConnectionClient();
   const selectedConnectionId = useSessionConnectionId();
+  const isRunning = useSessionIsRunning();
 
   let { data: connectionsData } = api.useConnections();
   const connections = connectionsData || [];
@@ -24,8 +27,8 @@ function ToolbarConnectionClientButton() {
     setFetching(true);
     if (connectionClient) {
       await disconnectConnectionClient();
-    } else {
-      await connectConnectionClient();
+    } else if ((await connectConnectionClient()) === false) {
+      message.error('Could not open the database session.');
     }
     setFetching(false);
   }
@@ -51,9 +54,16 @@ function ToolbarConnectionClientButton() {
   return (
     <IconButton
       onClick={handleClick}
-      disabled={fetching}
+      disabled={fetching || isRunning}
       tooltip={
-        connectionClient ? 'Disconnect from database' : 'Connect to database'
+        connectionClient
+          ? 'Disconnect database session (clears temporary tables)'
+          : 'Connect database session'
+      }
+      aria-label={
+        connectionClient
+          ? 'Disconnect database session'
+          : 'Connect database session'
       }
     >
       {connectionClient ? <ConnectedIcon /> : <DisconnectedIcon />}

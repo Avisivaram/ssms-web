@@ -1,0 +1,32 @@
+.workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  margin: 0 16px 16px;
+  overflow: hidden;
+  border: var(--border);
+  border-radius: var(--radius-panel);
+  background: white;
+  box-shadow: var(--panel-shadow);
+}
+
+.editor {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 700px) {
+  .panel {
+    margin: 0 6px 6px;
+    border-radius: var(--radius-control);
+  }
+}

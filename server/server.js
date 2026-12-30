@@ -1,4 +1,5 @@
-#!/usr/bin/env nodeimport fs from 'fs';
+#!/usr/bin/env node
+import fs from 'fs';
 import http from 'http';
 import https from 'https';
 import minimist from 'minimist';
@@ -13,14 +14,13 @@ import loadSeedData from './lib/load-seed-data.js';
 import ensureAdmin from './lib/ensure-admin.js';
 import ensureConnectionAccess from './lib/ensure-connection-access.js';
 import packageJson from './server-package-json.cjs';
-import fs from 'fs';
 import { initDrivers } from './drivers/index.js';
 import { setConfigRef } from './lib/config/config-store.js';
 
 const argv = minimist(process.argv.slice(2));
 
 const helpText = `
-  SQLPad version ${packageJson.version}
+  ${packageJson.name} version ${packageJson.version}
 
   # Print this help text
   node server.js --help
@@ -28,7 +28,7 @@ const helpText = `
   # Apply database migrations then exit:
   node server.js --migrate --config path/to/file.format
 
-  # Start SQLPad using config file:
+  # Start ${packageJson.name} using a config file:
   node server.js --config path/to/file.format
 `;
 
@@ -39,7 +39,7 @@ function cliHas(value) {
 
 if (argv.version || cliHas('version')) {
   // eslint-disable-next-line no-console
-  console.log('SQLPad version %s', packageJson.version);
+  console.log('%s version %s', packageJson.name, packageJson.version);
   process.exit(0);
 }
 
@@ -65,6 +65,7 @@ setConfigRef(config);
 const migrateOnly = config.get('migrate') || cliHas('migrate');
 
 appLog.setLevel(config.get('appLogLevel'));
+await initDrivers();
 appLog.debug(config.get(), 'Final config values');
 appLog.debug(config.getConnections(), 'Connections from config');
 
@@ -169,9 +170,8 @@ async function startServer() {
     process.exit(0);
   }
 
-  await initDrivers();
-
   // Ensure admin is set if configured
+  await models.userGroups.ensureDefaults();
   await ensureAdmin(models, config);
 
   // Load seed data after migrations
@@ -215,7 +215,11 @@ async function startServer() {
       .listen(_port, ip, function () {
         const hostIp = ip === '0.0.0.0' ? 'localhost' : ip;
         const url = `https://${hostIp}:${_port}${baseUrl}`;
-        appLog.info('Welcome to SQLPad!. Visit %s to get started', url);
+        appLog.info(
+          'Welcome to %s! Visit %s to get started',
+          packageJson.name,
+          url
+        );
       });
   } else {
     // http only
@@ -233,14 +237,18 @@ async function startServer() {
     server = http.createServer(app).listen(_port, ip, function () {
       const hostIp = ip === '0.0.0.0' ? 'localhost' : ip;
       const url = `http://${hostIp}:${_port}${baseUrl}`;
-      appLog.info('Welcome to SQLPad! Visit %s to get started', url);
+      appLog.info(
+        'Welcome to %s! Visit %s to get started',
+        packageJson.name,
+        url
+      );
     });
   }
   server.setTimeout(timeoutSeconds * 1000);
 }
 
 startServer().catch((error) => {
-  appLog.error(error, 'Error starting SQLPad');
+  appLog.error(error, 'Error starting %s', packageJson.name);
   process.exit(1);
 });
 

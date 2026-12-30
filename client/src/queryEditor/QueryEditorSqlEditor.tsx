@@ -4,18 +4,30 @@ import {
   handleQuerySelectionChange,
   setQueryText,
 } from '../stores/editor-actions';
-import { useSessionQueryText } from '../stores/editor-store';
+import { useEditorStore, useSessionQueryText } from '../stores/editor-store';
 
-function QueryEditorSqlEditor() {
-  const onChange = useCallback((value: string) => setQueryText(value), []);
+function QueryEditorSqlEditor({ sessionId }: { sessionId: string }) {
+  const onChange = useCallback(
+    (value: string) => setQueryText(value, sessionId),
+    [sessionId]
+  );
+  const onSelectionChange = useCallback(
+    (value: string) => handleQuerySelectionChange(value, sessionId),
+    [sessionId]
+  );
   const value = useSessionQueryText();
+  const applying = useEditorStore((state) => {
+    const session = state.getSession(sessionId);
+    return Boolean(session?.procedureEdit && session.isRunning);
+  });
 
   return (
     <div style={{ height: '100%', width: '100%' }}>
       <SqlEditor
         value={value || ''}
         onChange={onChange}
-        onSelectionChange={handleQuerySelectionChange}
+        onSelectionChange={onSelectionChange}
+        readOnly={applying}
       />
     </div>
   );

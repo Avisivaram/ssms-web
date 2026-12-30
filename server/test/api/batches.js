@@ -6,6 +6,7 @@ import fs from 'fs';
 import util from 'util';
 import path from 'path';
 import TestUtils from '../utils.js';
+import { captureCsvRows, capturedResultPath } from '../../lib/csv-capture.js';
 const access = util.promisify(fs.access);
 
 const query1 = `SELECT 1 AS id, 'blue' AS color`;
@@ -72,6 +73,108 @@ describe('api/batches', function () {
     assert(batch.id);
     assert.equal(batch.statements.length, 2);
     assert.equal(batch.status, 'started');
+  });
+
+  it('reads, exports and removes additional result grids without changing the first result API', async function () {
+    const multi = await utils.models.batches.create({
+      userId: utils.users.admin.id,
+      connectionId: connection.id,
+      batchText: 'SELECT 1',
+    });
+    const { id } = multi.statements[0];
+    await utils.models.statements.updateFinished(
+      id,
+      {
+        rows: [{ First: 1 }],
+        columns: [{ name: 'First' }],
+        additionalResults: [
+          { rows: [{ Second: 'two' }], columns: [{ name: 'Second' }] },
+          { rows: [], columns: [{ name: 'Empty' }] },
+        ],
+      },
+      new Date(),
+      1
+    );
+    const statement = await utils.get('admin', `/api/statements/${id}`);
+    assert.deepStrictEqual(
+      statement.additionalResults.map((result) => result.rowCount),
+      [1, 0]
+    );
+    assert.deepStrictEqual(
+      await utils.get('admin', `/api/statements/${id}/results`),
+      [[1]]
+    );
+    assert.deepStrictEqual(
+      await utils.get('admin', `/api/statements/${id}/results?resultSet=1`),
+      [['two']]
+    );
+    assert.deepStrictEqual(
+      await utils.get('admin', `/api/statements/${id}/results?resultSet=2`),
+      []
+    );
+    await utils.get('admin', `/api/statements/${id}/results?resultSet=3`, 404);
+    await utils.get('editor', `/api/statements/${id}/results?resultSet=1`, 403);
+    assert.deepStrictEqual(
+      await utils.get('admin', `/statement-results/${id}.json?resultSet=1`),
+      [{ Second: 'two' }]
+    );
+    const rawUrl = `/statement-results/${id}.ndjson?resultSet=1`;
+    const preview = await utils.getResponse('admin', rawUrl);
+    assert.deepStrictEqual(
+      preview.text.trimEnd().split('\n').map(JSON.parse).slice(1),
+      [['two']]
+    );
+    await utils.getResponse('admin', rawUrl + '&captured=1', 404);
+    const capture = captureCsvRows(utils.config, id, 1000);
+    capture.startResult(true);
+    capture.addRow([1]);
+    capture.startResult(true);
+    for (let index = 0; index < 1002; index++) {
+      capture.addRow([index === 0 ? "O'Brien" : index]);
+    }
+    capture.finish();
+    const raw = await utils.getResponse('admin', rawUrl + '&captured=1');
+    const [header, ...rawRows] = raw.text.trimEnd().split('\n').map(JSON.parse);
+    assert.equal(header.columns[0].name, 'Second');
+    assert.equal(rawRows.length, 1000);
+    assert.deepStrictEqual(rawRows[0], ["O'Brien"]);
+    assert.deepStrictEqual(rawRows[999], [999]);
+    await utils.getResponse('editor', rawUrl, 403);
+    const excelUrl = `/statement-results/${id}.xlsx?resultSet=1`;
+    const excel = await utils.getResponse('admin', excelUrl);
+    assert.match(excel.headers['content-disposition'], /\.xlsx"/);
+    await utils.getResponse('editor', excelUrl, 403);
+    const csvUrl = `/statement-results/${id}.csv?resultSet=1&captured=1&qualifier=%27`;
+    const csv = await utils.getResponse('admin', csvUrl);
+    const lines = csv.text.split('\r\n');
+    assert.equal(lines.length, 1001);
+    assert.equal(lines[0], "'Second'");
+    assert.equal(lines[1], "'O''Brien'");
+    assert.equal(lines[1000], "'999'");
+    await utils.getResponse('editor', csvUrl, 403);
+    await utils.getResponse(
+      'admin',
+      `/statement-results/${id}.csv?delimiter=%0A`,
+      400
+    );
+    await fs.promises.appendFile(
+      capturedResultPath(utils.config, id, 1),
+      '[1]\n'.repeat(499_001)
+    );
+    const overLimit = await utils.getResponse('admin', excelUrl, 422);
+    assert.match(overLimit.body.title, /500,000 rows/);
+    assert.equal(overLimit.headers['content-disposition'], undefined);
+    const resultPath = path.join(
+      utils.config.get('dbPath'),
+      statement.additionalResults[0].resultsPath
+    );
+    await access(resultPath);
+    await utils.models.statements.removeById(id);
+    await assert.rejects(access(resultPath), { code: 'ENOENT' });
+    await assert.rejects(access(capturedResultPath(utils.config, id, 1)), {
+      code: 'ENOENT',
+    });
+    await utils.sequelizeDb.Batches.destroy({ where: { id: multi.id } });
   });
 
   it('creates batch without query id', async function () {
@@ -275,8 +378,8 @@ describe('api/batches', function () {
     assert.equal(b.statements[0].resultsPath, null);
   });
 
-  it('selectedText is honored', async function () {
-    const b = await utils.post('admin', `/api/batches`, {
+  it('executes and audits selected SQL with statement timing, only visible to admins', async function () {
+    const b = await createBatchToCompletion({
       connectionId: connection.id,
       batchText: `SELECT 1 AS id; SELECT 2 AS id;`,
       selectedText: `SELECT 2 AS id;`,
@@ -284,6 +387,19 @@ describe('api/batches', function () {
     assert(b.id);
     assert.equal(b.statements.length, 1);
     assert.equal(b.statements[0].statementText, 'SELECT 2 AS id');
+    await utils.get('editor', '/api/audit-events', 403);
+    const { entries } = await utils.get('admin', '/api/audit-events');
+    const entry = entries.find((item) => item.batchId === b.id);
+    assert.equal(entry.action, 'run_selection');
+    assert.equal(entry.status, 'finished');
+    assert(entry.startedAt);
+    assert(entry.durationMs >= 0);
+    assert.equal(entry.sqlText, undefined);
+    const details = await utils.get('admin', `/api/audit-events/${entry.id}`);
+    assert.equal(details.sqlText, 'SELECT 2 AS id;');
+    assert.equal(details.statements.length, 1);
+    assert(details.statements[0].startTime);
+    assert(details.statements[0].durationMs >= 0);
   });
 
   it('incomplete is captured', async function () {

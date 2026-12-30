@@ -1,15 +1,18 @@
 import React from 'react';
 import ButtonLink from '../common/ButtonLink';
-import { resetNewQuery } from '../stores/editor-actions';
+import { openNewQueryTab } from '../stores/editor-actions';
+import {
+  QUERY_TAB_LIMIT_MESSAGE,
+  useQueryTabLimitReached,
+} from '../stores/editor-store';
 
-/**
- * This link leverages the redirect to generate a new sessionId
- */
 function ToolbarNewQueryButton() {
+  const atLimit = useQueryTabLimitReached();
   return (
     <ButtonLink
       variant="ghost"
       to="/queries/new"
+      title={atLimit ? QUERY_TAB_LIMIT_MESSAGE : undefined}
       onClick={(e) => {
         // If user is trying to open another tab, let the browser do that
         if (
@@ -23,10 +26,8 @@ function ToolbarNewQueryButton() {
           return;
         }
 
-        // Otherwise init a new query
-        // User could be going from new to new query, and it needs to be reset via function call
-        // We cannot rely on router to do this for us
-        resetNewQuery();
+        e.preventDefault();
+        openNewQueryTab();
       }}
     >
       New

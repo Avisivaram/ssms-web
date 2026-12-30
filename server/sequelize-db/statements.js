@@ -55,6 +55,12 @@ export default function (sequelize) {
       error: {
         type: Sequelize.JSON,
       },
+      messages: {
+        type: Sequelize.JSON,
+      },
+      additionalResults: {
+        type: Sequelize.JSON,
+      },
       createdAt: {
         type: Sequelize.DATE,
         allowNull: false,

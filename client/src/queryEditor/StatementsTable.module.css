@@ -54,7 +54,7 @@
 
 /* Overrides to make the ghost button look right */
 .statementButton {
-  font-family: Monaco, Consolas, 'Andale Mono', 'DejaVu Sans Mono', monospace;
+  font-family: var(--font-code);
   white-space: nowrap;
   width: 100%;
   text-overflow: ellipsis;

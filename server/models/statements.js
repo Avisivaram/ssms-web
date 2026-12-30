@@ -9,6 +9,7 @@ import redis from 'redis';
 import { Op } from 'sequelize';
 import ensureJson from './ensure-json.js';
 import appLog from '../lib/app-log.js';
+import { removeCsvCapture } from '../lib/csv-capture.js';
 const writeFile = util.promisify(fs.writeFile);
 const readFile = util.promisify(fs.readFile);
 const unlink = util.promisify(fs.unlink);
@@ -16,6 +17,10 @@ const access = util.promisify(fs.access);
 
 function redisDbKey(id) {
   return `statement-result/${id}`;
+}
+
+function resultKey(id, index) {
+  return index === 0 ? id : `${id}-${index}`;
 }
 
 class Statements {
@@ -26,6 +31,7 @@ class Statements {
   constructor(sequelizeDb, config) {
     this.sequelizeDb = sequelizeDb;
     this.config = config;
+    this.liveMessages = new Map();
     this.queryResultStore = config.get('queryResultStore');
 
     if (this.queryResultStore === 'redis') {
@@ -55,6 +61,29 @@ class Statements {
     return this.queryResultStore === 'memory';
   }
 
+  addMessage(id, message) {
+    if (typeof message !== 'string') {
+      return;
+    }
+    const messages = this.liveMessages.get(id) || [];
+    if (messages.length < 200) {
+      messages.push(message);
+    } else if (messages.length === 200) {
+      messages.push('Additional messages omitted.');
+    }
+    this.liveMessages.set(id, messages);
+  }
+
+  serialize(statement) {
+    const item = statement.toJSON();
+    item.columns = ensureJson(item.columns);
+    item.additionalResults = ensureJson(item.additionalResults);
+    item.error = ensureJson(item.error);
+    item.messages =
+      this.liveMessages.get(item.id)?.slice() ?? ensureJson(item.messages);
+    return item;
+  }
+
   async findOneById(id) {
     let statement = await this.sequelizeDb.Statements.findOne({
       where: { id },
@@ -62,9 +91,7 @@ class Statements {
     if (!statement) {
       return;
     }
-    statement.columns = ensureJson(statement.columns);
-    statement.error = ensureJson(statement.error);
-    return statement.toJSON();
+    return this.serialize(statement);
   }
 
   async findAllByBatchId(batchId) {
@@ -72,12 +99,7 @@ class Statements {
       where: { batchId },
       order: [['sequence', 'ASC']],
     });
-    items = items.map((item) => {
-      const i = item.toJSON();
-      i.columns = ensureJson(i.columns);
-      i.error = ensureJson(i.error);
-      return i;
-    });
+    items = items.map((item) => this.serialize(item));
     return items;
   }
 
@@ -87,8 +109,15 @@ class Statements {
    */
   async removeById(id) {
     const statement = await this.findOneById(id);
-    const { resultsPath } = statement;
+    const results = [statement, ...(statement.additionalResults || [])];
+    for (const [index, { resultsPath }] of results.entries()) {
+      await this.removeStoredResult(resultKey(id, index), resultsPath);
+    }
+    await removeCsvCapture(this.config, id);
+    return this.sequelizeDb.Statements.destroy({ where: { id } });
+  }
 
+  async removeStoredResult(id, resultsPath) {
     if (this.isFileStore() && resultsPath) {
       const dbPath = this.config.get('dbPath');
       const fullPath = path.join(dbPath, resultsPath);
@@ -116,8 +145,6 @@ class Statements {
     if (this.isDatabaseStore()) {
       await this.sequelizeDb.Cache.destroy({ where: { id: redisDbKey(id) } });
     }
-
-    return this.sequelizeDb.Statements.destroy({ where: { id } });
   }
 
   async updateStarted(id, startTime) {
@@ -135,8 +162,10 @@ class Statements {
       stopTime,
       durationMs,
       error,
+      messages: this.liveMessages.get(id),
     };
     await this.sequelizeDb.Statements.update(update, { where: { id } });
+    this.liveMessages.delete(id);
 
     return this.findOneById(id);
   }
@@ -153,20 +182,52 @@ class Statements {
       status: 'cancelled',
       stopTime,
       durationMs,
+      messages: this.liveMessages.get(id),
     };
 
     await this.sequelizeDb.Statements.update(update, { where: { id } });
+    this.liveMessages.delete(id);
     return this.findOneById(id);
   }
 
   async updateFinished(id, queryResult, stopTime, durationMs) {
+    const results = [queryResult, ...(queryResult.additionalResults || [])];
+    const metadata = [];
+
+    try {
+      for (const [index, result] of results.entries()) {
+        metadata.push(await this.saveResult(resultKey(id, index), result));
+      }
+      await this.sequelizeDb.Statements.update(
+        {
+          ...metadata[0],
+          status: 'finished',
+          stopTime,
+          durationMs,
+          additionalResults: metadata.length > 1 ? metadata.slice(1) : null,
+          messages: this.liveMessages.get(id),
+        },
+        { where: { id } }
+      );
+    } catch (error) {
+      for (const [index, { resultsPath }] of metadata.entries()) {
+        await this.removeStoredResult(resultKey(id, index), resultsPath).catch(
+          (cleanupError) => appLog.error(cleanupError)
+        );
+      }
+      throw error;
+    }
+    this.liveMessages.delete(id);
+  }
+
+  async saveResult(id, queryResult) {
     const { config } = this;
     const dbPath = config.get('dbPath');
     const rowCount = queryResult.rows.length;
 
     let resultsPath;
 
-    // If rows returned write results csv
+    // Empty grids only need column metadata.
     if (rowCount > 0) {
       const arrOfArr = queryResult.rows.map((row) => {
         return queryResult.columns.map((col) => row[col.name]);
@@ -213,29 +274,30 @@ class Statements {
       }
     }
 
-    const update = {
-      status: 'finished',
-      stopTime,
-      durationMs,
+    return {
       rowCount,
       columns: queryResult.columns,
       resultsPath,
       incomplete: queryResult.incomplete,
     };
-
-    await this.sequelizeDb.Statements.update(update, { where: { id } });
   }
 
-  async getStatementResults(id) {
+  async getStatementResults(id, index = 0) {
     const statement = await this.findOneById(id);
     if (!statement) {
       throw new Error('Statement not found');
     }
 
+    const result =
+      index === 0 ? statement : statement.additionalResults?.[index - 1];
+    if (!result) {
+      return [];
+    }
+    const key = resultKey(id, index);
     const { config } = this;
 
     if (this.isFileStore()) {
-      const { resultsPath } = statement;
+      const { resultsPath } = result;
 
       // If no result path the query had no rows.
       // Return empty array
@@ -261,7 +323,7 @@ class Statements {
     }
 
     if (this.isRedisStore()) {
-      const json = await this.redisClient.get(redisDbKey(statement.id));
+      const json = await this.redisClient.get(redisDbKey(key));
       if (json) {
         const parsed = JSON.parse(json);
         if (Array.isArray(parsed)) {
@@ -273,7 +335,7 @@ class Statements {
 
     if (this.isDatabaseStore()) {
       const doc = await this.sequelizeDb.Cache.findOne({
-        where: { id: redisDbKey(statement.id) },
+        where: { id: redisDbKey(key) },
       });
       if (doc) {
         const result = ensureJson(doc.data);
@@ -285,9 +347,9 @@ class Statements {
     }
 
     if (this.isMemoryStore()) {
-      const result = this.memoryCache.get(statement.id);
-      if (Array.isArray(result)) {
-        return result;
+      const rows = this.memoryCache.get(key);
+      if (Array.isArray(rows)) {
+        return rows;
       }
       return [];
     }

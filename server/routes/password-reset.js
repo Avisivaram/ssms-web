@@ -10,7 +10,10 @@ const router = express.Router();
  * @param {Res} res
  */
 async function handlePasswordReset(req, res) {
-  const { models } = req;
+  const { config, models } = req;
+  if (config.get('userpassAuthDisabled')) {
+    return res.utils.forbidden();
+  }
   const user = await models.users.findOneByPasswordResetId(
     req.params.passwordResetId
   );
@@ -18,8 +21,15 @@ async function handlePasswordReset(req, res) {
   if (!user) {
     return res.utils.error('Password reset permissions not found');
   }
-  if (req.body.email !== user.email) {
-    return res.utils.error('Incorrect email address');
+  const userId = req.body.userId ?? req.body.email;
+  if (
+    typeof userId !== 'string' ||
+    userId.trim().toLowerCase() !== user.email
+  ) {
+    return res.utils.error('Incorrect User ID');
+  }
+  if (typeof req.body.password !== 'string' || !req.body.password) {
+    return res.utils.error('Password is required');
   }
   if (req.body.password !== req.body.passwordConfirmation) {
     return res.utils.error('Passwords do not match');

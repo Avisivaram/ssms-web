@@ -2,6 +2,7 @@ import React from 'react';
 import Button from '../common/Button';
 import { toggleShowQueryModal } from '../stores/editor-actions';
 import {
+  useEditorStore,
   useSessionCanWrite,
   useSessionQueryName,
   useSessionQueryShared,
@@ -21,6 +22,17 @@ function ToolbarQueryName() {
   const shared = useSessionQueryShared();
   const unsavedChanges = useSessionUnsavedChanges();
   const canWrite = useSessionCanWrite();
+  const isProcedureEdit = useEditorStore((state) =>
+    Boolean(state.getFocusedSession().procedureEdit)
+  );
+  if (isProcedureEdit) {
+    return (
+      <span className="truncate">
+        {queryName}
+        {unsavedChanges && ' *'}
+      </span>
+    );
+  }
 
   let tooltipLabel = 'View query info';
   if (canWrite) {
@@ -36,7 +48,6 @@ function ToolbarQueryName() {
       <Button
         className="truncate"
         variant="primary-ghost"
-        style={{ fontSize: 18 }}
         onClick={toggleShowQueryModal}
       >
         <div className="truncate" style={{ maxWidth: 500 }}>

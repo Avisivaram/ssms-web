@@ -1,84 +1,120 @@
 import { MenuItem } from '@reach/menu-button';
-import CopyIcon from 'mdi-react/ContentCopyIcon';
-import UnsavedIcon from 'mdi-react/ContentSaveEditIcon';
-import SaveIcon from 'mdi-react/ContentSaveIcon';
-import FormatIcon from 'mdi-react/FormatAlignLeftIcon';
-import React, { CSSProperties } from 'react';
+import React, { useState } from 'react';
 import Button from '../common/Button';
+import CsvDownloadDialog from '../common/CsvDownloadDialog';
 import {
-  connectConnectionClient,
-  formatQuery,
-  handleCloneClick,
-  runQuery,
-  toggleShowQueryModal,
+  applyProcedureChanges,
+  runEditorQuery,
 } from '../stores/editor-actions';
 import {
-  useSessionCanWrite,
+  useEditorStore,
   useSessionIsRunning,
-  useSessionIsSaving,
-  useSessionQueryId,
   useSessionUnsavedChanges,
 } from '../stores/editor-store';
-
-const menuItemStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-};
+import useAppContext from '../utilities/use-app-context';
 
 function ToolbarRunButton() {
   const isRunning = useSessionIsRunning();
-  const queryId = useSessionQueryId();
-  const isSaving = useSessionIsSaving();
-  const canWrite = useSessionCanWrite();
   const unsavedChanges = useSessionUnsavedChanges();
-  const cloneDisabled = !queryId;
-
-  const saveIcon = unsavedChanges ? (
-    <UnsavedIcon size={16} />
-  ) : (
-    <SaveIcon size={16} />
+  const { config } = useAppContext();
+  const connectionId = useEditorStore(
+    (state) => state.getFocusedSession().connectionId
   );
+  const sessionId = useEditorStore((state) => state.focusedSessionId);
+  const [download, setDownload] = useState<{
+    rows: '1000' | 'all';
+    sessionId: string;
+  }>();
+  const procedureEdit = useEditorStore(
+    (state) => state.getFocusedSession().procedureEdit
+  );
+  const hasSql = useEditorStore((state) =>
+    Boolean(state.getFocusedSession().queryText.trim())
+  );
+  const hasSelection = useEditorStore((state) =>
+    Boolean(state.getFocusedSession().selectedText)
+  );
+  const hasSelectedSql = useEditorStore((state) =>
+    Boolean(state.getFocusedSession().selectedText.trim())
+  );
+
+  if (procedureEdit) {
+    return (
+      <Button
+        variant="primary"
+        onClick={() => applyProcedureChanges()}
+        disabled={
+          isRunning || !procedureEdit.revision || !unsavedChanges || !hasSql
+        }
+        title="Apply the full stored procedure definition"
+      >
+        {isRunning ? 'Applying…' : 'Apply changes'}
+      </Button>
+    );
+  }
 
   return (
     <>
       <Button
         variant="primary"
-        onClick={async () => {
-          await connectConnectionClient();
-          runQuery();
-        }}
-        disabled={isRunning}
+        onClick={() => runEditorQuery()}
+        disabled={isRunning || !connectionId || !hasSql}
+        menuLabel="Run options"
+        title={
+          hasSelection ? 'Run only the highlighted SQL' : 'Run the full query'
+        }
         menuItems={[
-          <MenuItem
-            key="save"
-            disabled={isSaving || !canWrite}
-            onSelect={() => toggleShowQueryModal()}
-            style={menuItemStyle}
-          >
-            {saveIcon}
-            <div style={{ marginLeft: 4 }}>Save</div>
+          <MenuItem key="run" onSelect={() => runEditorQuery('full')}>
+            Run
           </MenuItem>,
           <MenuItem
-            key="format"
-            onSelect={() => formatQuery()}
-            style={menuItemStyle}
+            key="selection"
+            disabled={!hasSelectedSql}
+            onSelect={() => runEditorQuery('selection')}
           >
-            <FormatIcon size={16} />
-            <div style={{ marginLeft: 4 }}>Format</div>
+            Run selection
           </MenuItem>,
           <MenuItem
-            key="clone"
-            disabled={cloneDisabled}
-            onSelect={() => handleCloneClick()}
-            style={menuItemStyle}
+            key="1000"
+            disabled={!config?.allowCsvDownload}
+            onSelect={() => setDownload({ rows: '1000', sessionId })}
           >
-            <CopyIcon size={16} />
-            <div style={{ marginLeft: 4 }}>Clone</div>
+            Run and download 1000
+          </MenuItem>,
+          <MenuItem
+            key="all"
+            disabled={!config?.allowCsvDownload}
+            onSelect={() => setDownload({ rows: 'all', sessionId })}
+          >
+            Run and download all as CSV
+          </MenuItem>,
+          <MenuItem
+            key="excel"
+            disabled={!config?.allowCsvDownload}
+            onSelect={() =>
+              runEditorQuery('full', { rows: 'excel' }, sessionId)
+            }
+          >
+            Run and download Excel
           </MenuItem>,
         ]}
       >
-        Run
+        {hasSelection ? 'Run selection' : 'Run'}
       </Button>
+      {download?.sessionId === sessionId && (
+        <CsvDownloadDialog
+          run
+          onClose={() => setDownload(undefined)}
+          onConfirm={(options) => {
+            setDownload(undefined);
+            void runEditorQuery(
+              'full',
+              { rows: download.rows, options },
+              download.sessionId
+            );
+          }}
+        />
+      )}
     </>
   );
 }

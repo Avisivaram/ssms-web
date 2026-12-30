@@ -7,12 +7,15 @@ import queries from './queries.js';
 import queryTags from './query-tags.js';
 import connections from './connections.js';
 import users from './users.js';
+import userGroups from './user-groups.js';
 import queryHistory from './query-history.js';
 import connectionsAccesses from './connections-accesses.js';
 import cache from './cache.js';
 import batches from './batches.js';
 import statements from './statements.js';
 import sessions from './sessions.js';
+import auditEvents from './audit-events.js';
+import makeWindowsMssqlDialect from './windows-mssql-dialect.js';
 
 // Sequelize logging function
 function logging(message) {
@@ -29,8 +32,12 @@ class SequelizeDb {
     // If backendDatabaseUri is not set, we fall back to a SQLite specific sequelize config
     let sequelize;
     if (config.get('backendDatabaseUri')) {
+      const windowsServer = config.get('backendMssqlWindowsServer');
       sequelize = new Sequelize(config.get('backendDatabaseUri'), {
         logging,
+        ...(windowsServer && {
+          dialectModule: makeWindowsMssqlDialect(windowsServer),
+        }),
       });
     } else {
       sequelize = new Sequelize({
@@ -51,12 +58,14 @@ class SequelizeDb {
     this.QueryTags = queryTags(sequelize);
     this.Connections = connections(sequelize);
     this.Users = users(sequelize);
+    this.UserGroups = userGroups(sequelize);
     this.QueryHistory = queryHistory(sequelize);
     this.ConnectionAccesses = connectionsAccesses(sequelize);
     this.Cache = cache(sequelize);
     this.Batches = batches(sequelize);
     this.Statements = statements(sequelize);
     this.Sessions = sessions(sequelize);
+    this.AuditEvents = auditEvents(sequelize);
   }
 }
 

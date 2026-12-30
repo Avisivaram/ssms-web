@@ -1,11 +1,12 @@
 import queryString from 'query-string';
 import React, { useEffect } from 'react';
+import { APP_NAME } from '../app-name';
 import { useParams } from 'react-router-dom';
 import ExportButton from '../common/ExportButton';
 import IncompleteDataNotification from '../common/IncompleteDataNotification';
 import QueryResultContainer from '../common/QueryResultContainer';
 import QueryResultRunning from '../common/QueryResultRunning';
-import { loadQuery, runQuery } from '../stores/editor-actions';
+import { openStandaloneQuery } from '../stores/editor-actions';
 import {
   useSessionIsRunning,
   useSessionQueryName,
@@ -13,6 +14,7 @@ import {
   useStatementIncomplete,
   useStatementRowCount,
 } from '../stores/editor-store';
+import styles from './StandaloneQuery.module.css';
 
 type Props = {
   queryId: string;
@@ -35,24 +37,15 @@ function QueryTableOnly() {
   const name = useSessionQueryName();
   const incomplete = useStatementIncomplete(statementId);
 
-  useEffect(() => {
-    loadQuery(queryId).then(() => runQuery());
-  }, [queryId]);
+  useEffect(() => openStandaloneQuery(queryId), [queryId]);
 
   useEffect(() => {
-    document.title = 'SQLPad';
+    document.title = APP_NAME;
   }, []);
 
   if (isRunning || rowCount === undefined) {
     return (
-      <div
-        style={{
-          display: 'flex',
-          height: '100vh',
-          width: '100%',
-          flexDirection: 'column',
-        }}
-      >
+      <div className={styles.page}>
         <QueryResultRunning />
       </div>
     );
@@ -64,33 +57,16 @@ function QueryTableOnly() {
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        height: '100vh',
-        width: '100%',
-        flexDirection: 'column',
-        padding: '16px',
-      }}
-    >
-      <div style={{ height: '50px' }}>
-        <span style={{ fontSize: '1.5rem' }}>{title}</span>
-        <div style={{ float: 'right' }}>
+    <div className={styles.page}>
+      <div className={styles.header}>
+        {title && <h1 className={styles.title}>{title}</h1>}
+        <div className={styles.actions}>
           {incomplete && <IncompleteDataNotification />}
           <ExportButton statementId={statementId} />
         </div>
       </div>
-      <div style={{ display: 'flex', flexGrow: 1, height: '100%' }}>
-        <div
-          style={{
-            position: 'relative',
-            width: '100%',
-            height: '100%',
-            border: '1px solid #CCC',
-          }}
-        >
-          <QueryResultContainer statementId={statementId} />
-        </div>
+      <div className={styles.panel}>
+        <QueryResultContainer statementId={statementId} />
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import DeleteConfirmButton from '../common/DeleteConfirmButton';
 import ListItem from '../common/ListItem';
 import message from '../common/message';
 import Modal from '../common/Modal';
+import Select from '../common/Select';
 import Text from '../common/Text';
 import { User } from '../types';
 import { api } from '../utilities/api';
@@ -16,12 +17,16 @@ function UserList() {
   const [showAddUser, setShowAddUser] = useState(false);
   const [editUser, setEditUser] = useState<User | null>(null);
   const [toggling, setToggling] = useState(false);
+  const [groupFilter, setGroupFilter] = useState('');
 
   const { data: usersData, error, mutate } = api.useUsers();
-  const users = (usersData || []).map((user) => ({
-    ...user,
-    key: user.id,
-  }));
+  const { data: userGroups, mutate: refreshGroups } = api.useUserGroups();
+  const users = usersData || [];
+  const groups = (userGroups ?? []).map(({ name }) => name);
+  const activeGroup = groups.includes(groupFilter) ? groupFilter : '';
+  const visibleUsers = activeGroup
+    ? users.filter((user) => user.groupName === activeGroup)
+    : users;
 
   useEffect(() => {
     if (error) {
@@ -57,12 +62,33 @@ function UserList() {
 
   const handleOnInvited = () => {
     mutate();
+    refreshGroups();
     setShowAddUser(false);
   };
 
   return (
     <>
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 12,
+        }}
+      >
+        <Select
+          aria-label="Filter users by group"
+          value={activeGroup}
+          onChange={(event) => setGroupFilter(event.currentTarget.value)}
+          style={{ width: 'auto' }}
+        >
+          <option value="">All groups</option>
+          {groups.map((group) => (
+            <option key={group} value={group}>
+              {group}
+            </option>
+          ))}
+        </Select>
         <Button
           style={{ width: 135 }}
           variant="primary"
@@ -72,19 +98,18 @@ function UserList() {
         </Button>
       </div>
 
-      {users.map((user: any) => {
-        const actions = [];
+      {visibleUsers.map((user) => {
+        const actions = [
+          <Button
+            key="edit"
+            style={{ marginLeft: 8 }}
+            onClick={() => setEditUser(user)}
+          >
+            {currentUser?.id === user.id ? 'Edit group' : 'Edit'}
+          </Button>,
+        ];
 
         if (currentUser && currentUser.id !== user.id) {
-          actions.push(
-            <Button
-              key="edit"
-              style={{ marginLeft: 8 }}
-              onClick={() => setEditUser(user)}
-            >
-              Edit
-            </Button>
-          );
           actions.push(
             <Button
               key="toggle-disable"
@@ -107,21 +132,17 @@ function UserList() {
           );
         }
 
-        let additionalUserInfo = <em> </em>;
-        if (user.disabled) {
-          additionalUserInfo = <em> - disabled</em>;
-        } else if (!user.signupAt) {
-          additionalUserInfo = <em> - not signed up yet</em>;
-        }
-
         return (
           <ListItem key={user.id}>
             <div style={{ flexGrow: 1, padding: 8 }}>
               {user.email}
               <br />
               <Text type="secondary">
-                {user.role} {additionalUserInfo}
+                {user.role}
+                {user.disabled && <em> · disabled</em>}
               </Text>
+              <br />
+              <Text type="secondary">Group: {user.groupName}</Text>
             </div>
             {actions}
           </ListItem>
@@ -134,7 +155,7 @@ function UserList() {
         width={'500px'}
         onClose={() => setShowAddUser(false)}
       >
-        <InviteUserForm onInvited={handleOnInvited} />
+        <InviteUserForm groups={groups} onInvited={handleOnInvited} />
       </Modal>
 
       <Modal
@@ -146,7 +167,18 @@ function UserList() {
           setEditUser(null);
         }}
       >
-        <EditUserForm userId={editUser?.id} />
+        {editUser && (
+          <EditUserForm
+            key={editUser.id}
+            userId={editUser.id}
+            groups={groups}
+            onGroupSaved={() => {
+              mutate();
+              refreshGroups();
+              setEditUser(null);
+            }}
+          />
+        )}
       </Modal>
     </>
   );

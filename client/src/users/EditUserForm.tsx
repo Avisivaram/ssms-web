@@ -8,10 +8,17 @@ import Select from '../common/Select';
 import Spacer from '../common/Spacer';
 import { api } from '../utilities/api';
 import useAppContext from '../utilities/use-app-context';
+import EditUserGroupForm from './EditUserGroupForm';
 
-function EditUserForm({ userId }: any) {
-  let { data: user } = api.useUser(userId);
-  const { config } = useAppContext();
+interface Props {
+  userId: string;
+  groups: string[];
+  onGroupSaved: () => void;
+}
+
+function EditUserForm({ userId, groups, onGroupSaved }: Props) {
+  const { data: user } = api.useUser(userId);
+  const { config, currentUser } = useAppContext();
 
   const [role, setRole] = useState(user?.role);
   const [passwordResetId, setPasswordResetId] = useState(user?.passwordResetId);
@@ -28,6 +35,14 @@ function EditUserForm({ userId }: any) {
   // If still loading hide form
   if (!user) {
     return null;
+  }
+
+  const groupForm = (
+    <EditUserGroupForm user={user} groups={groups} onSaved={onGroupSaved} />
+  );
+
+  if (currentUser?.id === user.id) {
+    return groupForm;
   }
 
   const handleRoleChange = async (event: any) => {
@@ -133,7 +148,13 @@ function EditUserForm({ userId }: any) {
         </>
       )}
       <Spacer size={3} />
-      {renderReset()}
+      {groupForm}
+      {config?.localAuthConfigured && (
+        <>
+          <Spacer size={3} />
+          {renderReset()}
+        </>
+      )}
     </div>
   );
 }

@@ -1,21 +1,33 @@
 import React, { useEffect } from 'react';
 import QueryEditor from '../queryEditor/QueryEditor';
 import { initEditor } from '../stores/editor-actions';
-import { useInitialized } from '../stores/editor-store';
+import { useEditorStore } from '../stores/editor-store';
 import { api } from '../utilities/api';
 import useAppContext from '../utilities/use-app-context';
 
 const QueryEditorWrapper = () => {
-  const { config } = useAppContext();
-  const initialized = useInitialized();
+  const { config, currentUser } = useAppContext();
+  const userId = currentUser?.id;
+  const initialized = useEditorStore(
+    (state) => state.initialized && state.workspaceOwnerId === userId
+  );
 
   let { data: connections } = api.useConnections();
 
   useEffect(() => {
-    if (config && !initialized && connections) {
-      initEditor(config, connections);
+    if (config && userId && !initialized) {
+      initEditor(config, userId);
     }
-  }, [config, connections, initialized]);
+  }, [config, userId, initialized]);
+
+  useEffect(() => {
+    if (!initialized || !connections) return;
+    const groupDefaultConnectionId = connections.find(
+      (connection) => connection.isGroupDefault
+    )?.id;
+    // Use updated defaults for future tabs without changing an open editor.
+    useEditorStore.setState({ groupDefaultConnectionId });
+  }, [connections, initialized]);
 
   if (!initialized) {
     return null;

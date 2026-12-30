@@ -1,13 +1,18 @@
 import React from 'react';
-import FullscreenMessage from '../common/FullscreenMessage';
+import { Link } from 'react-router-dom';
+import { APP_NAME } from '../app-name';
+import AuthLayout from './AuthLayout';
+import styles from './AuthLayout.module.css';
 
 const PasswordResetRequested = () => {
-  document.title = 'SQLPad - Password Reset';
+  document.title = `${APP_NAME} - Password Reset`;
   return (
-    <FullscreenMessage>
-      <p>Password reset requested.</p>
-      <p>An email has been sent with further instruction.</p>
-    </FullscreenMessage>
+    <AuthLayout title="Password reset requested">
+      <p>Check your email for reset instructions.</p>
+      <Link className={styles.signup} to="/signin">
+        Back to sign in
+      </Link>
+    </AuthLayout>
   );
 };
 

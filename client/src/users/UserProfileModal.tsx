@@ -29,7 +29,7 @@ function UserProfileModal({ visible, onClose }: Props) {
   const { config, currentUser } = useAppContext();
   const initialRef = useRef(null);
 
-  const [email, setEmail] = useState<string>(currentUser?.email || '');
+  const [userId, setUserId] = useState<string>(currentUser?.email || '');
   const [name, setName] = useState<string>(currentUser?.name || '');
   const [password, setPassword] = useState('');
   const [passwordConfirmation, setPasswordConfirmation] = useState('');
@@ -43,7 +43,7 @@ function UserProfileModal({ visible, onClose }: Props) {
 
   function handleCancel() {
     onClose();
-    setEmail(currentUser?.email || '');
+    setUserId(currentUser?.email || '');
     setName(currentUser?.name || '');
     setPassword('');
     setPasswordConfirmation('');
@@ -62,8 +62,8 @@ function UserProfileModal({ visible, onClose }: Props) {
       errs.passwordConfirmation = 'Passwords do not match';
     }
 
-    if (!email) {
-      errs.email = 'Email is required';
+    if (!userId.trim()) {
+      errs.userId = 'User ID is required';
     }
 
     setErrors(errs);
@@ -73,7 +73,7 @@ function UserProfileModal({ visible, onClose }: Props) {
     }
 
     const updates = {
-      email,
+      userId,
       name,
       password: password || undefined,
     };
@@ -111,17 +111,18 @@ function UserProfileModal({ visible, onClose }: Props) {
           </label>
           <Spacer size={2} />
           <label>
-            Email
+            User ID
             <Input
-              name="email"
-              type="email"
-              value={email}
-              error={Boolean(errors.email)}
+              name="userId"
+              type="text"
+              autoComplete="username"
+              value={userId}
+              error={Boolean(errors.userId)}
               onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                setEmail(e.target.value)
+                setUserId(e.target.value)
               }
             />
-            <ErrorText error={errors.email} />
+            <ErrorText error={errors.userId} />
           </label>
           <Spacer size={2} />
           {config?.localAuthConfigured && (

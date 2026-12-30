@@ -1,5 +1,5 @@
 .pre {
-  font-family: 'Courier 10 Pitch', Courier, monospace;
+  font-family: var(--font-code);
   font-size: 95%;
   line-height: 140%;
   display: inline-block;
@@ -7,7 +7,7 @@
 }
 
 .code {
-  font-family: Monaco, Consolas, 'Andale Mono', 'DejaVu Sans Mono', monospace;
+  font-family: var(--font-code);
   font-size: 95%;
   line-height: 140%;
   background: #faf8f0;

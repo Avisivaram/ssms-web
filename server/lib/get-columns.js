@@ -31,7 +31,7 @@ function isNumeric(value) {
  * @param {array<object>} rows
  */
 export default function getColumns(rows) {
-  const meta = {};
+  const meta = Object.create(null);
 
   rows.forEach((row) => {
     _.forOwn(row, (value, key) => {

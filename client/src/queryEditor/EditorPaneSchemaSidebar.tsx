@@ -2,7 +2,10 @@ import React, { FunctionComponent, ReactElement } from 'react';
 import SplitPane from 'react-split-pane';
 import { debouncedResizeChart } from '../common/tauChartRef';
 import SchemaSidebar from '../schema/SchemaSidebar';
-import { useSessionShowSchema } from '../stores/editor-store';
+import {
+  useSessionConnectionId,
+  useSessionShowSchema,
+} from '../stores/editor-store';
 
 interface EditorPaneSchemaSidebarProps {
   queryId: string;
@@ -14,6 +17,7 @@ const EditorPaneSchemaSidebar = ({
   queryId,
 }: EditorPaneSchemaSidebarProps) => {
   const showSchema = useSessionShowSchema();
+  const connectionId = useSessionConnectionId();
 
   if (!showSchema) {
     return children;
@@ -28,7 +32,7 @@ const EditorPaneSchemaSidebar = ({
       maxSize={-100}
       onChange={() => debouncedResizeChart(queryId)}
     >
-      <SchemaSidebar />
+      <SchemaSidebar key={connectionId} />
       {children}
     </SplitPane>
   );

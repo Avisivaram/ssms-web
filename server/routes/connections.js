@@ -3,6 +3,7 @@ import mustBeAdmin from '../middleware/must-be-admin.js';
 import mustBeAuthenticated from '../middleware/must-be-authenticated.js';
 import wrap from '../lib/wrap.js';
 import consts from '../lib/consts.js';
+import { databaseGrantId } from '../models/connection-accesses.js';
 import express from 'express';
 const router = express.Router();
 
@@ -23,15 +24,43 @@ function removePassword(connection) {
  */
 async function listConnections(req, res) {
   const { models } = req;
+  const fullAccess = models.connectionAccesses.hasFullDatabaseAccess(req.user);
   let [connections, access] = await Promise.all([
     models.connections.findAll(),
-    models.connectionAccesses.findAllActiveByUserId(req.user.id),
+    fullAccess ? [] : models.connectionAccesses.findAllActiveForUser(req.user),
   ]);
 
   connections = connections.map((connection) => removePassword(connection));
 
-  // Admins have access to all connections.
-  if (req.user.role !== 'admin') {
+  if (!fullAccess && models.connectionAccesses.usesDatabaseGrants()) {
+    const byId = new Map(
+      connections.map((connection) => [connection.id, connection])
+    );
+    return res.utils.data(
+      access.flatMap((grant) => {
+        const connection = byId.get(grant.connectionId);
+        if (
+          !connection ||
+          connection.driver !== 'sqlserver-windows' ||
+          !connection.supportsCancellation
+        )
+          return [];
+        return [
+          {
+            id: databaseGrantId(grant),
+            name: grant.databaseName,
+            isGroupDefault: Boolean(grant.defaultGroupKey),
+            driver: connection.driver,
+            supportsConnectionClient: true,
+            supportsCancellation: true,
+            multiStatementTransactionEnabled: true,
+          },
+        ];
+      })
+    );
+  }
+
+  if (!fullAccess) {
     // map access to a set of connection ids
     access = new Set(access.map((e) => e.connectionId));
     // If all connections are allowed by this magic id, we can show all and don't need to filter the list.
@@ -62,6 +91,9 @@ async function getConnection(req, res) {
  */
 async function createConnection(req, res) {
   const { models } = req;
+  if (!req.config.allowsDriver(req.body.driver)) {
+    return res.utils.error('Only SQL Server connections are enabled');
+  }
   const newConnection = await models.connections.create(req.body);
   return res.utils.data(removePassword(newConnection));
 }
@@ -75,6 +107,9 @@ async function updateConnection(req, res) {
   let connection = await models.connections.findOneById(req.params.id);
   if (!connection) {
     return res.utils.notFound();
+  }
+  if (!req.config.allowsDriver(req.body.driver ?? connection.driver)) {
+    return res.utils.error('Only SQL Server connections are enabled');
   }
   Object.assign(connection, req.body);
   connection = await models.connections.update(req.params.id, connection);
