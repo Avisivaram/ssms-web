@@ -1,38 +1,53 @@
-# ssms-web
+﻿# ssms-web
 
-A web query editor for Microsoft SQL Server, based on SQLPad 7.5.7. See the [project handoff](./AGENTS.md) for this checkout's local setup and custom features.
+ssms-web is a browser-based query editor for Microsoft SQL Server, based on SQLPad 7.5.7.
 
-## Upstream SQLPad archive notice
+## Features
 
-Node and React are unkind to long-lived projects. Libraries and trends are constantly changing. Dependencies will be abandoned.
+- Open up to five query tabs, run a full script or a selection, and resume saved drafts after signing in.
+- Browse accessible databases, tables, and stored procedures. Open generated SELECT or EXEC scripts without running them.
+- View multiple result sets and SQL Server messages. Copy cell ranges, export CSV, or generate Excel workbooks in the browser.
+- Import delimited text into a new SQL Server table with a preview before importing.
+- Manage database access by user group and review query activity in the admin audit log.
 
-If you're using this project or interested in it, I recommend forking it, gutting the features you don't want or need, and then incrementally rewriting the bits that are left. Or perhaps start fresh, and borrow the parts of this you like. 
+## Run locally on Windows
 
-Most of this codebase is from the 2016-2020 era of JavaScript. To modernize it without breaking things would be a huge time commitment, and I no longer have that time.
+You need Node.js 20, Yarn Classic 1.22.19 (the commands below use Corepack), and access to a SQL Server instance. Windows Authentication also requires ODBC Driver 17 for SQL Server.
 
-## About upstream SQLPad
+From the repository root, install dependencies and build the client:
 
-A web app for writing and running SQL queries and visualizing the results. Supports Postgres, MySQL, SQL Server, ClickHouse, Crate, Vertica, Trino, Presto, SAP HANA, Cassandra, Google BigQuery, SQLite, TiDB and many more via [ODBC](https://github.com/sqlpad/sqlpad/wiki/ODBC).
+```powershell
+Push-Location .\client
+corepack.cmd yarn@1.22.19 install --frozen-lockfile
+corepack.cmd yarn@1.22.19 build
+Pop-Location
 
-![SQLPad Query Editor](https://user-images.githubusercontent.com/303966/99915755-32f78e80-2ccb-11eb-9f74-b18846d6108d.png)
+Push-Location .\server
+corepack.cmd yarn@1.22.19 install --frozen-lockfile
+Pop-Location
 
+New-Item -ItemType Directory -Path .\server\public -Force | Out-Null
+Copy-Item -Path .\client\build\* -Destination .\server\public -Recurse -Force
+```
 
-**As of version 7, semver is no longer followed**. Going forward patch updates may require major Node.js version updates, or contain removal of functionality.
+Copy [config-example.env](./config-example.env) to a location outside the repository. Set `SQLPAD_ADMIN` to your admin user ID, `SQLPAD_ADMIN_PASSWORD` to your password, and `SQLPAD_COOKIE_SECRET` to a strong random secret. Set `SQLPAD_IP=127.0.0.1`, `SQLPAD_PORT=3010`, and `SQLPAD_SQLSERVER_ONLY=true` for a local SQL Server-only instance.
 
-## Docker Image
+Start the app from the repository root, replacing the example config path:
 
-The docker image runs on port 3000 and uses `/var/lib/sqlpad` for the embedded database directory.
+```powershell
+Push-Location .\server
+node .\server.js --config 'C:\path\to\ssms-web.env'
+Pop-Location
+```
 
-See [docker-examples](https://github.com/sqlpad/sqlpad/tree/master/docker-examples) for docker-compose examples.
+Open [ssms-web](http://127.0.0.1:3010/queries/new) and sign in with the admin user ID. A fresh instance needs a SQL Server connection before it can run queries. The admin Connections UI is hidden in SQL Server-only mode, so either provision the connection via the API or temporarily disable SQL Server-only mode to add a connection from the UI. For the dedicated Windows Authentication driver, enable SQL Server-only mode and provision the connection via the API.
 
-## Project Documentation
-
-The most recently used documentation site's astro code is located under `/docs` directory. 
+App storage is separate from your query database. It uses SQLite by default; see the [example configuration](./config-example.env) for SQL Server app storage and database-scoped group grants. This Windows setup does not require Docker.
 
 ## Development
 
-For instructions on installing/running SQLPad from git repo see [DEVELOPER-GUIDE.md](https://github.com/sqlpad/sqlpad/blob/master/DEVELOPER-GUIDE.md)
+See the [project handoff](./AGENTS.md) for the Windows setup, custom behavior, and verification steps. The [upstream developer guide](./DEVELOPER-GUIDE.md) provides general development context; use Node.js 20 for this project.
 
-## License
+## Upstream and license
 
-[MIT License](./LICENSE.md)
+ssms-web is based on the archived [SQLPad](https://github.com/sqlpad/sqlpad) project and is distributed under the [MIT License](./LICENSE.md).
