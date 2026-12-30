@@ -35,4 +35,4 @@ For instructions on installing/running SQLPad from git repo see [DEVELOPER-GUIDE
 
 ## License
 
-MIT
+[MIT License](./LICENSE.md)
