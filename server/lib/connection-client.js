@@ -26,7 +26,7 @@ class ConnectionClient {
   constructor(connection, user) {
     this.id = uuidv4();
     this.connection = renderConnection(connection, user);
-    if (connection.databasePrincipal) {
+    if (connection.databasePrincipal || connection.literalDatabase) {
       // The authorized database name is data, not a user-templated setting.
       this.connection.database = connection.database;
     }
@@ -40,6 +40,8 @@ class ConnectionClient {
     this.Client = this.driver.Client;
     this.connectedAt = null;
     this.activeQueries = 0;
+    this.pendingBatches = 0;
+    this.switchingDatabase = false;
 
     appLog.debug(
       {
@@ -58,6 +60,38 @@ class ConnectionClient {
    */
   isConnected() {
     return Boolean(this.client);
+  }
+
+  async getCurrentDatabase() {
+    this.activeQueries++;
+    try {
+      const { rows } = await this.client.runQuery(
+        'SELECT DB_NAME() AS current_database'
+      );
+      return rows[0]?.current_database;
+    } finally {
+      this.activeQueries--;
+      this.lastActivityAt = new Date();
+    }
+  }
+
+  async changeDatabase(target) {
+    const { database } = target.literalDatabase
+      ? target
+      : renderConnection({ database: target.database }, this.user);
+    this.switchingDatabase = true;
+    try {
+      await this.client.changeDatabase(database);
+      Object.assign(this.connection, {
+        id: target.id,
+        name: database || target.name,
+        database,
+        baseConnectionId: target.baseConnectionId,
+      });
+      this.lastActivityAt = new Date();
+    } finally {
+      this.switchingDatabase = false;
+    }
   }
 
   /**
@@ -114,7 +148,7 @@ class ConnectionClient {
     const idleTimeoutMs = idleTimeoutSeconds * 1000;
 
     this.cleanupInterval = setInterval(() => {
-      if (this.activeQueries) {
+      if (this.activeQueries || this.pendingBatches || this.switchingDatabase) {
         return;
       }
       const now = new Date();

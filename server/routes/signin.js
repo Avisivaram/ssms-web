@@ -16,6 +16,7 @@ const router = express.Router();
 function handleSignin(req, res, next) {
   const { config, body } = req;
   const userId = body.userId ?? body.email;
+  const { authMethod } = body;
   const hasCredentials =
     typeof userId === 'string' &&
     Boolean(userId.trim()) &&
@@ -50,16 +51,22 @@ function handleSignin(req, res, next) {
     });
   }
 
-  if (
-    hasCredentials &&
-    config.get('ldapAuthEnabled') &&
-    body.email.indexOf('@') < 0
-  ) {
-    return passport.authenticate('ldapauth', handleAuth)(req, res, next);
-  }
-
-  if (hasCredentials && !config.get('userpassAuthDisabled')) {
-    return passport.authenticate('local', handleAuth)(req, res, next);
+  if (hasCredentials) {
+    const ldapEnabled = config.get('ldapAuthEnabled');
+    const localEnabled = !config.get('userpassAuthDisabled');
+    // Keep implicit routing for existing clients that don't send a method.
+    const method =
+      authMethod ??
+      (ldapEnabled && (!localEnabled || !body.email.includes('@'))
+        ? 'ldap'
+        : 'local');
+    if (method === 'ldap' && ldapEnabled) {
+      return passport.authenticate('ldapauth', handleAuth)(req, res, next);
+    }
+    if (method === 'local' && localEnabled) {
+      return passport.authenticate('local', handleAuth)(req, res, next);
+    }
+    return res.utils.unauthorized();
   }
 
   // If header user is able to be derived from request,

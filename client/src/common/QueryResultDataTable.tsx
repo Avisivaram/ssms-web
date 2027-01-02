@@ -696,7 +696,7 @@ class QueryResultDataTable extends React.PureComponent<
                 visible={cellModalVisible}
                 onClose={this.handleCellModalClose}
               >
-                <pre style={{ fontSize: '14px', color: '#000' }}>
+                <pre style={{ fontSize: '14px', color: 'var(--ink-color)' }}>
                   {cellCopyValue}
                 </pre>
               </Modal>

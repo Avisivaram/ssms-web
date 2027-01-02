@@ -18,7 +18,7 @@
   line-height: 1.5;
   align-items: center;
   justify-content: space-between;
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-weight: 600;
   background-color: var(--surface-muted);
 }

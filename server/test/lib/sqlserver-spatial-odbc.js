@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import createSpatialOdbcConnector from '../../drivers/sqlserver/spatial-odbc.js';
+import windowsAuthDriver from '../../drivers/sqlserver/windows-auth.js';
 import DatabaseSessionLostError from '../../lib/database-session-lost-error.js';
 
 function spatialPoint(srid, first, second) {
@@ -14,6 +15,37 @@ function spatialPoint(srid, first, second) {
 }
 
 describe('SQL Server spatial ODBC results', function () {
+  it('opens the Windows query connection in master and changes context on that session', async function () {
+    const opened = [];
+    const statements = [];
+    const odbc = {
+      Client: class {
+        constructor(config, open) {
+          this.config = config;
+          this.open = open;
+        }
+
+        async connect() {
+          this.client = await this.open(this.config.connection_string);
+        }
+      },
+    };
+    const driver = windowsAuthDriver(odbc, async (connectionString) => {
+      opened.push(connectionString);
+      return {
+        async query(sql) {
+          statements.push(sql);
+        },
+      };
+    });
+    const client = new driver.Client({ host: 'localhost', database: 'Sales' });
+    await client.connect();
+    await client.changeDatabase('Sales]Archive');
+    assert.equal(opened.length, 1);
+    assert.match(opened[0], /(?:^|;)Database=\{master\}(?:;|$)/);
+    assert.deepEqual(statements, ['USE [Sales];', 'USE [Sales]]Archive];']);
+  });
+
   it('runs without polling and pauses the native request before cancelling', async function () {
     const controller = new AbortController();
     const request = new EventEmitter();

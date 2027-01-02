@@ -122,7 +122,7 @@ function QueryListDrawer({ onClose, visible }: Props) {
   let { data: tagData } = api.useTags(true);
   const tags = tagData || [];
 
-  let { data: connectionsData } = api.useConnections();
+  let { data: connectionsData } = api.useConnections(true);
   const connections = connectionsData || [];
 
   const deleteQuery = async (queryId: string) => {

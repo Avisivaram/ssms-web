@@ -4,6 +4,7 @@ import ExportButton from '../common/ExportButton';
 import IncompleteDataNotification from '../common/IncompleteDataNotification';
 import QueryResultRunning from '../common/QueryResultRunning';
 import SqlpadTauChart from '../common/SqlpadTauChart';
+import ThemeToggle from '../common/ThemeToggle';
 import { exportPng } from '../common/tauChartRef';
 import { openStandaloneQuery } from '../stores/editor-actions';
 import {
@@ -75,6 +76,7 @@ function QueryChartOnly() {
             statementId={statementId}
             onSaveImageClick={onSaveImageClick}
           />
+          <ThemeToggle />
         </div>
       </div>
       <div className={styles.panel}>

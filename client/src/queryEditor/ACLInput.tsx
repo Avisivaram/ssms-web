@@ -81,8 +81,8 @@ function ACLInput({ acl, onChange, disabled }: Props) {
             marginTop: 16,
             marginBottom: 16,
             textAlign: 'center',
-            backgroundColor: '#fafafa',
-            border: '1px dotted #ddd',
+            backgroundColor: 'var(--surface-muted)',
+            border: '1px dotted var(--border-color)',
           }}
         >
           <Text>

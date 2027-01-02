@@ -8,10 +8,18 @@ import {
 import OpenIcon from 'mdi-react/MenuDownIcon';
 import ClosedIcon from 'mdi-react/MenuRightIcon';
 import RefreshIcon from 'mdi-react/RefreshIcon';
-import React, { ChangeEvent, ReactNode, useEffect, useState } from 'react';
+import React, {
+  ChangeEvent,
+  ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import Measure from 'react-measure';
 import { FixedSizeList as List, ListChildComponentProps } from 'react-window';
 import useSWR from 'swr';
+import { useDebounce } from 'use-debounce';
 import Divider from '../common/Divider';
 import ErrorBlock from '../common/ErrorBlock';
 import IconButton from '../common/IconButton';
@@ -44,6 +52,7 @@ import styles from './SchemaSidebar.module.css';
 const ICON_SIZE = 22;
 const ICON_STYLE = { marginBottom: -6, marginRight: 0, marginLeft: -6 };
 const NO_DATABASES: string[] = [];
+const MAX_ACTIVE_CATALOG_REQUESTS = 4;
 
 const SchemaList = React.forwardRef<
   HTMLUListElement,
@@ -105,12 +114,12 @@ function CopyMenuItem({ id, value }: { id: string; value: string }) {
 
 interface RowData {
   connectionId: string;
-  expanded: ExpandedMap;
+  toggleItem: (row: SchemaListItem) => void;
   visibleItems: SchemaListItem[];
 }
 
 function SchemaRow({ index, style, data }: ListChildComponentProps<RowData>) {
-  const { visibleItems, expanded, connectionId } = data;
+  const { visibleItems, toggleItem, connectionId } = data;
   const row = visibleItems[index];
 
   if (!row) {
@@ -126,7 +135,7 @@ function SchemaRow({ index, style, data }: ListChildComponentProps<RowData>) {
   if (expandable) {
     classNames.push(styles.expandable);
     icon =
-      expanded[row.id] === true ? (
+      row.isExpanded ? (
         <OpenIcon size={ICON_SIZE} style={ICON_STYLE} />
       ) : (
         <ClosedIcon size={ICON_SIZE} style={ICON_STYLE} />
@@ -181,8 +190,8 @@ function SchemaRow({ index, style, data }: ListChildComponentProps<RowData>) {
         <button
           type="button"
           className={styles.rowButton}
-          aria-expanded={expanded[row.id] === true}
-          onClick={() => toggleSchemaItem(connectionId, row)}
+          aria-expanded={Boolean(row.isExpanded)}
+          onClick={() => toggleItem(row)}
         >
           {icon}
           {row.name}
@@ -207,6 +216,10 @@ function SchemaRow({ index, style, data }: ListChildComponentProps<RowData>) {
 function SchemaSidebar() {
   const connectionId = useSessionConnectionId();
   const [search, setSearch] = useState('');
+  const searchTerm = search.trim();
+  const [debouncedSearch] = useDebounce(searchTerm, 250);
+  const [searchExpanded, setSearchExpanded] = useState<ExpandedMap>({});
+  const listRef = useRef<List>(null);
   const [dimensions, setDimensions] = useState({
     width: -1,
     height: -1,
@@ -232,6 +245,17 @@ function SchemaSidebar() {
   const [databaseSchemas, setDatabaseSchemas] = useState(
     () => new Map<string, DatabaseSchemaState>()
   );
+  const searchingCatalog = Boolean(searchTerm && databaseNames.length);
+  const searchPending =
+    searchingCatalog &&
+    databaseNames.some((name) => {
+      const state = databaseSchemas.get(name);
+      return !state?.schema && !state?.error;
+    });
+  const searchIncomplete =
+    searchingCatalog &&
+    !searchPending &&
+    databaseNames.some((name) => databaseSchemas.get(name)?.error);
   const isCatalogTable =
     schemaItem?.type === 'table' && schemaItemPath.length === 3;
   const tableConnectionId = isCatalogTable
@@ -246,9 +270,16 @@ function SchemaSidebar() {
     if (!catalogUrl) {
       return;
     }
-    const missing = databaseNames.filter(
-      (name) => expanded[databaseId(name)] && !databaseSchemas.has(name)
-    );
+    const canSearch = Boolean(searchTerm && searchTerm === debouncedSearch);
+    const inFlight = [...databaseSchemas.values()].filter(
+      (state) => !state.schema && !state.error
+    ).length;
+    const missing = databaseNames
+      .filter(
+        (name) =>
+          (expanded[databaseId(name)] || canSearch) && !databaseSchemas.has(name)
+      )
+      .slice(0, Math.max(0, MAX_ACTIVE_CATALOG_REQUESTS - inFlight));
     if (!missing.length) {
       return;
     }
@@ -276,7 +307,18 @@ function SchemaSidebar() {
         });
     }
     setDatabaseSchemas(pending);
-  }, [catalogUrl, databaseNames, databaseSchemas, expanded]);
+  }, [
+    catalogUrl,
+    databaseNames,
+    databaseSchemas,
+    debouncedSearch,
+    expanded,
+    searchTerm,
+  ]);
+
+  useEffect(() => {
+    listRef.current?.scrollTo(0);
+  }, [searchTerm]);
 
   const handleRefreshClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -287,13 +329,32 @@ function SchemaSidebar() {
     }
   };
 
-  const visibleItems = getSchemaList(
-    connectionSchema || {},
-    expanded,
-    search,
-    databaseNames,
-    databaseSchemas
+  const visibleItems = useMemo(
+    () =>
+      getSchemaList(
+        connectionSchema || {},
+        expanded,
+        searchTerm,
+        databaseNames,
+        databaseSchemas,
+        searchExpanded
+      ),
+    [
+      connectionSchema,
+      expanded,
+      searchTerm,
+      databaseNames,
+      databaseSchemas,
+      searchExpanded,
+    ]
   );
+  const searchStatus = searchPending
+    ? 'Searching databases…'
+    : searchIncomplete
+    ? 'Some databases could not be searched. Refresh to try again.'
+    : searchTerm && !visibleItems.length
+    ? 'No matches found.'
+    : undefined;
 
   let content: ReactNode = null;
   if (catalog?.error || (!databaseNames.length && error)) {
@@ -307,6 +368,7 @@ function SchemaSidebar() {
   } else {
     content = (
       <List
+        ref={listRef}
         // Position absolute takes the list out of flow for react-measure.
         style={{ position: 'absolute' }}
         height={dimensions.height}
@@ -314,7 +376,16 @@ function SchemaSidebar() {
         itemCount={visibleItems.length}
         itemData={{
           visibleItems,
-          expanded,
+          toggleItem: (row: SchemaListItem) => {
+            if (searchingCatalog) {
+              setSearchExpanded((previous) => ({
+                ...previous,
+                [row.id]: !row.isExpanded,
+              }));
+            } else {
+              toggleSchemaItem(connectionId, row);
+            }
+          },
           connectionId,
         }}
         itemKey={(index, data) => data.visibleItems[index].id}
@@ -371,9 +442,10 @@ function SchemaSidebar() {
                   ? 'Search databases, schemas, tables, or procedures'
                   : 'Search schema'
               }
-              onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                setSearch(event.target.value)
-              }
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                setSearch(event.target.value);
+                setSearchExpanded({});
+              }}
             />
             <IconButton
               tooltip="Refresh schema"
@@ -386,6 +458,11 @@ function SchemaSidebar() {
           </div>
 
           <Divider style={{ margin: '4px 0' }} />
+          {searchStatus && (
+            <div className={styles.searchStatus} role="status">
+              {searchStatus}
+            </div>
+          )}
 
           {/* Input fields for copy-paste value sourcing */}
           <OffScreenInput

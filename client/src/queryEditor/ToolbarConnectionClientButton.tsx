@@ -8,6 +8,7 @@ import {
   disconnectConnectionClient,
 } from '../stores/editor-actions';
 import {
+  useEditorStore,
   useSessionConnectionClient,
   useSessionConnectionId,
   useSessionIsRunning,
@@ -19,8 +20,11 @@ function ToolbarConnectionClientButton() {
   const connectionClient = useSessionConnectionClient();
   const selectedConnectionId = useSessionConnectionId();
   const isRunning = useSessionIsRunning();
+  const isSwitchingDatabase = useEditorStore(
+    (state) => state.getFocusedSession().isSwitchingDatabase
+  );
 
-  let { data: connectionsData } = api.useConnections();
+  let { data: connectionsData } = api.useConnections(true);
   const connections = connectionsData || [];
 
   async function handleClick() {
@@ -54,7 +58,7 @@ function ToolbarConnectionClientButton() {
   return (
     <IconButton
       onClick={handleClick}
-      disabled={fetching || isRunning}
+      disabled={fetching || isRunning || isSwitchingDatabase}
       tooltip={
         connectionClient
           ? 'Disconnect database session (clears temporary tables)'

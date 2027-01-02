@@ -20,6 +20,9 @@ export default function (sequelize) {
         type: DataTypes.STRING,
         allowNull: false,
       },
+      selectedConnectionId: {
+        type: DataTypes.STRING,
+      },
       connectionClientId: {
         type: DataTypes.UUID,
       },

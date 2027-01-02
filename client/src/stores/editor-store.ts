@@ -14,6 +14,7 @@ export type ExpandedMap = { [itemPath: string]: boolean };
 export interface SchemaState {
   loading: boolean;
   connectionSchema?: ConnectionSchema;
+  databaseNames?: string[];
   error?: string;
 }
 
@@ -38,6 +39,7 @@ export interface EditorSession {
   batchId?: string;
   procedureEdit?: ProcedureEdit;
   isRunning: boolean;
+  isSwitchingDatabase?: boolean;
   isSaving: boolean;
   isCancelling: boolean;
   saveError?: string;

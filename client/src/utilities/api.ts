@@ -230,14 +230,18 @@ export const api = {
     return api.delete(`/api/queries/${queryId}`);
   },
 
-  useConnections() {
-    return useSWR<Connection[]>('/api/connections', {
-      dedupingInterval: 60000,
-    });
+  useConnections(editor = false) {
+    return useSWR<Connection[]>(
+      editor ? '/api/connections?editor=1' : '/api/connections',
+      { dedupingInterval: 60000 }
+    );
   },
 
   reloadConnections() {
-    return mutate('/api/connections');
+    return Promise.all([
+      mutate('/api/connections'),
+      mutate('/api/connections?editor=1'),
+    ]);
   },
 
   getConnection(connectionId: string) {
@@ -245,7 +249,7 @@ export const api = {
   },
 
   getConnections() {
-    return this.get<Connection[]>('/api/connections');
+    return this.get<Connection[]>('/api/connections?editor=1');
   },
 
   deleteConnection(connectionId: string) {

@@ -321,6 +321,7 @@ module.exports = {
   getSchema,
   id,
   name,
+  openConnection: (connectionString) => odbc.connect(connectionString),
   runQuery,
   supportsDatabaseCatalog: ({ connection_string = '' }) =>
     /(?:^|;)\s*driver\s*=\s*\{?\s*(?:ODBC Driver \d+ for SQL Server|SQL Server(?: Native Client(?: \d+(?:\.\d+)?)?)?)(?=\s*[};]|\s*$)/i.test(

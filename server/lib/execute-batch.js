@@ -3,6 +3,17 @@ import ConnectionClient from './connection-client.js';
 import DatabaseSessionLostError from './database-session-lost-error.js';
 import { captureCsvRows, MAX_EXCEL_ROWS } from './csv-capture.js';
 
+// Stateless drivers close the session after each statement. A standalone USE
+// that completed successfully still provides a valid target for the next run.
+function standaloneUseDatabase(sql) {
+  const match = /^\s*USE\s+(?:\[((?:[^\]]|\]\])+)\]|"((?:[^"]|"")+)"|([\p{L}_][\p{L}\p{N}_@$#]*))\s*;?\s*$/iu.exec(
+    sql
+  );
+  return match?.[1]?.replace(/\]\]/g, ']') ??
+    match?.[2]?.replace(/""/g, '"') ??
+    match?.[3];
+}
+
 /**
  * Execute a query using batch/statement infrastructure
  * Batch must already be created.
@@ -42,6 +53,13 @@ export async function executeBatch(
   let queryResult;
   let status = 'finished';
   let statementStartTime;
+  let failedStatementId;
+  let ranPossibleUse = false;
+  let statelessDatabase;
+  const syncDatabase =
+    config.get('sqlServerOnly') &&
+    ['sqlserver', 'sqlserver-windows'].includes(connection?.driver) &&
+    models.connectionAccesses.hasFullDatabaseAccess(user);
   for (const statement of batch.statements) {
     if (signal?.aborted) {
       status = 'cancelled';
@@ -89,12 +107,18 @@ export async function executeBatch(
       const input = connectionClient.driver['asynchronous']
         ? statement.executionId
         : statement.statementText;
+      if (syncDatabase && /\buse\b/i.test(input)) {
+        ranPossibleUse = true;
+      }
       queryResult = await connectionClient.runQuery(
         input,
         (message) => models.statements.addMessage(statement.id, message),
         signal,
         capture
       );
+      if (syncDatabase && !connectionClient.isConnected()) {
+        statelessDatabase = standaloneUseDatabase(input) ?? statelessDatabase;
+      }
       capture?.finish();
       stopTime = new Date();
       await models.statements.updateFinished(
@@ -157,12 +181,7 @@ export async function executeBatch(
       );
 
       await models.statements.updateErrorQueuedToCancelled(batchId);
-      const updatedBatch = await models.batches.update(batch.id, {
-        status: 'error',
-        stopTime,
-        durationMs: stopTime - batchStartTime,
-      });
-      webhooks.statementFinished(user, connection, updatedBatch, statement.id);
+      failedStatementId = statement.id;
       break;
     }
   }
@@ -171,19 +190,38 @@ export async function executeBatch(
   if (status === 'cancelled') {
     await models.statements.updateErrorQueuedToCancelled(batchId);
   }
-  if (status !== 'error') {
-    await models.batches.update(batch.id, {
-      status,
-      stopTime,
-      durationMs: stopTime - batchStartTime,
-    });
+  let selectedConnectionId;
+  if (ranPossibleUse && connectionClient) {
+    try {
+      const database = connectionClient.isConnected()
+        ? await connectionClient.getCurrentDatabase()
+        : statelessDatabase;
+      const target =
+        database &&
+        (await models.getChangedDatabaseTarget(connection, database, user));
+      if (target) {
+        selectedConnectionId = target.id;
+        // Keep the physical session, but accept the new picker ID for later runs.
+        Object.assign(connectionClient.connection, target);
+      }
+    } catch {
+      // A failed metadata lookup must not change the submitted SQL's outcome.
+    }
+  }
+  const finalBatch = await models.batches.update(batch.id, {
+    status,
+    stopTime,
+    durationMs: stopTime - batchStartTime,
+    selectedConnectionId,
+  });
+  if (failedStatementId) {
+    webhooks.statementFinished(user, connection, finalBatch, failedStatementId);
   }
 
   if (disconnectOnFinish) {
     await connectionClient.disconnect();
   }
 
-  const finalBatch = await models.batches.findOneById(batchId);
   webhooks.batchFinished(user, connection, finalBatch);
 }
 

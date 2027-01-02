@@ -19,13 +19,13 @@
   border: var(--border);
   border-radius: var(--radius-panel);
   overflow: hidden;
-  background: white;
+  background: var(--surface);
   box-shadow: var(--panel-shadow);
 }
 
 .content h1 {
   margin: 0 0 8px;
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-size: 32px;
   font-weight: 680;
   letter-spacing: -0.045em;
@@ -86,7 +86,7 @@
 
 .accessHeading h3 {
   margin: 0;
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-size: 15px;
   font-weight: 650;
 }
@@ -191,7 +191,7 @@
 .clear {
   padding: 0;
   border: none;
-  color: var(--primary-color);
+  color: var(--link-color);
   background: none;
   cursor: pointer;
 }

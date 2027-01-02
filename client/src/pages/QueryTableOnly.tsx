@@ -6,6 +6,7 @@ import ExportButton from '../common/ExportButton';
 import IncompleteDataNotification from '../common/IncompleteDataNotification';
 import QueryResultContainer from '../common/QueryResultContainer';
 import QueryResultRunning from '../common/QueryResultRunning';
+import ThemeToggle from '../common/ThemeToggle';
 import { openStandaloneQuery } from '../stores/editor-actions';
 import {
   useSessionIsRunning,
@@ -63,6 +64,7 @@ function QueryTableOnly() {
         <div className={styles.actions}>
           {incomplete && <IncompleteDataNotification />}
           <ExportButton statementId={statementId} />
+          <ThemeToggle />
         </div>
       </div>
       <div className={styles.panel}>

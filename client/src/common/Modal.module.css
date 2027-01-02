@@ -16,7 +16,7 @@
   padding: 8px 16px;
   line-height: 1.5;
   align-items: center;
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-weight: 600;
   background-color: var(--surface-muted);
 }

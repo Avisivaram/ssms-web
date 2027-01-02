@@ -3,9 +3,11 @@ import React, { useEffect, useState } from 'react';
 import AceEditor from 'react-ace';
 import 'ace-builds/src-min-noconflict/ext-searchbox';
 import Measure from 'react-measure';
+import { useThemeStore } from '../stores/theme-store';
 import useAppContext from '../utilities/use-app-context';
 import 'ace-builds/src-noconflict/mode-sql';
 import 'ace-builds/src-noconflict/theme-sqlserver';
+import 'ace-builds/src-noconflict/theme-tomorrow_night';
 
 const noop = () => {};
 
@@ -25,6 +27,8 @@ function SqlEditor({
   onSelectionChange,
 }: Props) {
   const { config } = useAppContext();
+  const darkMode = useThemeStore((state) => state.theme === 'dark');
+  const editorTheme = darkMode ? 'tomorrow_night' : 'sqlserver';
   const [dimensions, setDimensions] = useState({ width: -1, height: -1 });
   const [editor, setEditor] = useState<any>(null);
 
@@ -87,7 +91,7 @@ function SqlEditor({
               setOptions={setOptions}
               showGutter={true}
               showPrintMargin={false}
-              theme="sqlserver"
+              theme={editorTheme}
               value={value}
               width={width + 'px'}
             />
@@ -112,7 +116,7 @@ function SqlEditor({
       setOptions={setOptions}
       showGutter={true}
       showPrintMargin={false}
-      theme="sqlserver"
+      theme={editorTheme}
       value={value}
       maxLines={12}
       width={'100%'}

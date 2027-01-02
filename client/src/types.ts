@@ -72,6 +72,7 @@ export interface Statement {
 
 export interface Batch {
   databaseSessionEnded?: boolean;
+  selectedConnectionId?: string;
   supportsCancellation?: boolean;
   id: string;
   queryId?: string;

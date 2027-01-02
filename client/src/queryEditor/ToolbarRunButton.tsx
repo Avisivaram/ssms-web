@@ -15,6 +15,9 @@ import useAppContext from '../utilities/use-app-context';
 
 function ToolbarRunButton() {
   const isRunning = useSessionIsRunning();
+  const isSwitchingDatabase = useEditorStore(
+    (state) => state.getFocusedSession().isSwitchingDatabase
+  );
   const unsavedChanges = useSessionUnsavedChanges();
   const { config } = useAppContext();
   const connectionId = useEditorStore(
@@ -58,7 +61,7 @@ function ToolbarRunButton() {
       <Button
         variant="primary"
         onClick={() => runEditorQuery()}
-        disabled={isRunning || !connectionId || !hasSql}
+        disabled={isRunning || isSwitchingDatabase || !connectionId || !hasSql}
         menuLabel="Run options"
         title={
           hasSelection ? 'Run only the highlighted SQL' : 'Run the full query'

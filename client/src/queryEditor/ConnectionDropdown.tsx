@@ -3,10 +3,11 @@ import Select from '../common/Select';
 import ConnectionEditDrawer from '../connections/ConnectionEditDrawer';
 import ConnectionListDrawer from '../connections/ConnectionListDrawer';
 import {
+  changeEditorDatabase,
   connectConnectionClient,
   selectConnectionId,
 } from '../stores/editor-actions';
-import { useSessionConnectionId } from '../stores/editor-store';
+import { useEditorStore, useSessionConnectionId } from '../stores/editor-store';
 import { Connection } from '../types';
 import { api } from '../utilities/api';
 import useAppContext from '../utilities/use-app-context';
@@ -16,14 +17,16 @@ function ConnectionDropdown() {
   const { config, currentUser } = useAppContext();
   const canManageConnections =
     currentUser?.role === 'admin' && !config?.sqlServerOnly;
-  const databasePicker =
-    config?.sqlServerDatabaseAccess &&
-    !(currentUser?.hasFullDatabaseAccess ?? currentUser?.role === 'admin');
+  const databasePicker = config?.sqlServerOnly;
   const selectedConnectionId = useSessionConnectionId();
+  const databasePickerBusy = useEditorStore((state) => {
+    const session = state.getFocusedSession();
+    return session.isRunning || session.isSwitchingDatabase;
+  });
   const [showEdit, setShowEdit] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
 
-  let { data: connectionsData, mutate } = api.useConnections();
+  let { data: connectionsData, mutate } = api.useConnections(true);
   const connections = connectionsData || [];
 
   const handleChange = (event: ChangeEvent<HTMLSelectElement>) => {
@@ -32,6 +35,10 @@ function ConnectionDropdown() {
     }
     if (event.target.value === 'manage') {
       return setShowConnections(true);
+    }
+    if (databasePicker) {
+      void changeEditorDatabase(event.target.value);
+      return;
     }
     selectConnectionId(event.target.value);
     connectConnectionClient();
@@ -45,7 +52,11 @@ function ConnectionDropdown() {
   };
 
   // Only show the connection menu if there's more than one option to select.
-  if (currentUser?.role === 'editor' && connections.length === 1) {
+  if (
+    !databasePicker &&
+    currentUser?.role === 'editor' &&
+    connections.length === 1
+  ) {
     const name = connections.find((c) => c.id === selectedConnectionId)?.name;
     return (
       <div style={{ height: 32, lineHeight: '32px', padding: '0 8px' }}>
@@ -55,7 +66,7 @@ function ConnectionDropdown() {
   }
 
   const style = !selectedConnectionId
-    ? { color: '#777', width: 220 }
+    ? { color: 'var(--ink-muted)', width: 220 }
     : { width: 220 };
 
   const className = !selectedConnectionId ? styles.attention : undefined;
@@ -68,6 +79,7 @@ function ConnectionDropdown() {
         className={className}
         value={selectedConnectionId || ''}
         onChange={handleChange}
+        disabled={databasePicker && databasePickerBusy}
       >
         <option value="" hidden>
           {databasePicker

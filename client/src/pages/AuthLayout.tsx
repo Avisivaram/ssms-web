@@ -1,6 +1,7 @@
 import DatabaseOutlineIcon from 'mdi-react/DatabaseOutlineIcon';
 import React, { ReactNode } from 'react';
 import Logo from '../app-header/Logo';
+import ThemeToggle from '../common/ThemeToggle';
 import styles from './AuthLayout.module.css';
 
 export default function AuthLayout({
@@ -28,7 +29,10 @@ export default function AuthLayout({
       </div>
       <div className={styles.formPane}>
         <section className={styles.card} aria-labelledby="auth-title">
-          <h1 id="auth-title">{title}</h1>
+          <div className={styles.cardHeader}>
+            <h1 id="auth-title">{title}</h1>
+            <ThemeToggle />
+          </div>
           {children}
         </section>
       </div>

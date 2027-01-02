@@ -44,8 +44,9 @@ async function create(req, res) {
       return res.utils.error('Choose a valid SQL Server download mode.');
     }
   }
+  let client;
   if (config.get('sqlServerOnly') && connectionClientId) {
-    const client = models.connectionClients.getOneById(connectionClientId);
+    client = models.connectionClients.getOneById(connectionClientId);
     if (
       !client ||
       client.user.id !== user.id ||
@@ -54,7 +55,14 @@ async function create(req, res) {
     ) {
       return res.utils.forbidden();
     }
+    if (client.switchingDatabase) {
+      return res.utils.error('Wait for the database switch to finish.');
+    }
+    client.pendingBatches = (client.pendingBatches ?? 0) + 1;
   }
+  const releaseClient = () => {
+    if (client) client.pendingBatches--;
+  };
 
   const batch = {
     queryId,
@@ -67,17 +75,22 @@ async function create(req, res) {
     userId: user.id,
   };
 
-  const newBatch = await models.batches.create(
-    batch,
-    connection.driver,
-    req.auditEventId,
-    connection.database || null
-  );
-  req.auditBatchLinked = true;
-
-  webhooks.batchCreated(user, connection, newBatch);
-  for (const statement of newBatch.statements) {
-    webhooks.statementCreated(user, connection, newBatch, statement);
+  let newBatch;
+  try {
+    newBatch = await models.batches.create(
+      batch,
+      connection.driver,
+      req.auditEventId,
+      connection.database || null
+    );
+    req.auditBatchLinked = true;
+    webhooks.batchCreated(user, connection, newBatch);
+    for (const statement of newBatch.statements) {
+      webhooks.statementCreated(user, connection, newBatch, statement);
+    }
+  } catch (error) {
+    releaseClient();
+    throw error;
   }
 
   // Run batch, but don't wait for it to send response
@@ -120,7 +133,12 @@ async function create(req, res) {
           'Could not finalize query audit event'
         )
       )
-      .finally(() => models.batches.activeExecutions.delete(newBatch.id));
+      .finally(() => {
+        models.batches.activeExecutions.delete(newBatch.id);
+        releaseClient();
+      });
+  } else {
+    releaseClient();
   }
 
   return res.utils.data({

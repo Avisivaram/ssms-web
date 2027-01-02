@@ -12,7 +12,7 @@ const QueryEditorWrapper = () => {
     (state) => state.initialized && state.workspaceOwnerId === userId
   );
 
-  let { data: connections } = api.useConnections();
+  let { data: connections } = api.useConnections(true);
 
   useEffect(() => {
     if (config && userId && !initialized) {

@@ -17,17 +17,17 @@
   padding: 0 10px;
   font-size: 14px;
   border-radius: var(--radius-control);
-  color: rgba(0, 0, 0, 0.65);
-  background-color: #fff;
-  border-color: rgb(217, 217, 217);
+  color: var(--ink-color);
+  background-color: var(--surface);
+  border-color: var(--border-color);
   border-top-color: rgb(217, 217, 217, 0.5);
   border-left-color: rgb(217, 217, 217, 0.5);
 }
 
 .btn:hover,
 .btn:focus {
-  color: var(--primary-color);
-  background-color: #fff;
+  color: var(--link-color);
+  background-color: var(--surface);
   box-shadow: 0 1px 0 var(--primary-color-30);
   border: 2px solid var(--primary-color);
   /* padding adjustment prevents added border from shifting text */
@@ -36,8 +36,8 @@
 
 .btn:active {
   box-shadow: none;
-  background-color: #ebebeb;
-  color: var(--primary-dark-color);
+  background-color: var(--surface-hover);
+  color: var(--link-hover);
 }
 
 .btn:focus {
@@ -74,9 +74,9 @@
 }
 
 .danger {
-  color: var(--secondary-color);
-  background-color: #f5f5f5;
-  border-color: #d9d9d9;
+  color: var(--error-color);
+  background-color: var(--surface-disabled);
+  border-color: var(--border-color);
 }
 
 .danger:hover {
@@ -86,8 +86,8 @@
 }
 
 .danger:focus {
-  color: var(--secondary-color);
-  background-color: #fff;
+  color: var(--error-color);
+  background-color: var(--surface);
   border-color: var(--secondary-color);
 }
 
@@ -99,12 +99,12 @@
 
 .btn:disabled,
 .btn[disabled] {
-  color: rgba(0, 0, 0, 0.25);
-  background-color: #eee;
+  color: var(--ink-disabled);
+  background-color: var(--surface-disabled);
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.065);
   border: 1px solid transparent;
   padding: 0 10px;
-  border-color: #d9d9d9;
+  border-color: var(--border-color);
 }
 
 .ghost {
@@ -132,7 +132,7 @@
 }
 
 .primaryGhost {
-  color: var(--primary-color);
+  color: var(--link-color);
   box-shadow: 0 1px 0 transparent;
   border-color: transparent;
   background-color: transparent;
@@ -140,12 +140,12 @@
 
 .primaryGhost:hover,
 .primaryGhost:focus {
-  color: var(--primary-dark-color);
+  color: var(--link-hover);
   background-color: transparent;
 }
 
 .primaryGhost:active {
-  color: var(--primary-dark-color);
+  color: var(--link-hover);
   background-color: transparent;
 }
 

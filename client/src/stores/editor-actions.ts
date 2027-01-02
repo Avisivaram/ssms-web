@@ -754,6 +754,58 @@ export function selectConnectionId(connectionId: string) {
   });
 }
 
+export async function changeEditorDatabase(connectionId: string) {
+  const session = getState().getFocusedSession();
+  if (
+    session.isRunning ||
+    session.isSwitchingDatabase ||
+    session.procedureEdit ||
+    session.connectionId === connectionId
+  ) {
+    return;
+  }
+  const { id, connectionClient } = session;
+  if (!connectionClient) {
+    selectConnectionId(connectionId);
+    await connectConnectionClient(id);
+    return;
+  }
+
+  setSession(id, { isSwitchingDatabase: true });
+  try {
+    const { data, error, status } = await api.post<
+      ConnectionClient | { reconnectRequired: true }
+    >(`/api/connection-clients/${connectionClient.id}/database`, {
+      connectionId,
+    });
+    const current = getState().getSession(id);
+    if (
+      current?.connectionId !== session.connectionId ||
+      (current.connectionClient?.id !== connectionClient.id && status !== 404)
+    ) {
+      return;
+    }
+    if (status === 404 || (data && 'reconnectRequired' in data)) {
+      // A different scoped identity must not inherit the old SQL session.
+      if (status !== 404) cleanupConnectionClient(connectionClient);
+      setSession(id, { connectionId, connectionClient: undefined });
+      if ((await connectConnectionClient(id)) === false) {
+        message.error('Could not open the database session.');
+      }
+    } else if (data && 'id' in data) {
+      setSession(id, { connectionId, connectionClient: data });
+    } else {
+      message.error(error || 'Could not switch databases.');
+      return;
+    }
+    localforage
+      .setItem('selectedConnectionId', connectionId)
+      .catch((storageError) => message.error(storageError));
+  } finally {
+    setSession(id, { isSwitchingDatabase: false });
+  }
+}
+
 export const formatQuery = async () => {
   const { focusedSessionId } = getState();
   const { queryText, procedureEdit } = getState().getFocusedSession();
@@ -864,7 +916,7 @@ export async function runEditorQuery(
   sessionId = getState().focusedSessionId
 ) {
   const session = getState().getSession(sessionId);
-  if (!session || session.isRunning) return;
+  if (!session || session.isRunning || session.isSwitchingDatabase) return;
   const { connectionId, queryText, selectedText, procedureEdit } = session;
   if (procedureEdit) {
     return applyProcedureChanges(sessionId);
@@ -945,6 +997,7 @@ const runQuery = async (
   if (
     !session ||
     session.isRunning ||
+    session.isSwitchingDatabase ||
     session.queryStatus === 'loading' ||
     session.queryStatus === 'notFound'
   ) {
@@ -1053,9 +1106,17 @@ const runQuery = async (
     }
   }
 
+  const current = getState().getSession(sessionId);
+  const selectedConnectionId =
+    batch?.selectedConnectionId &&
+    current?.connectionId === connectionId &&
+    current.connectionClient?.id === connectionClient?.id
+      ? batch.selectedConnectionId
+      : undefined;
   setSession(sessionId, {
     isRunning: false,
     isCancelling: false,
+    ...(selectedConnectionId ? { connectionId: selectedConnectionId } : {}),
   });
   if (
     download &&
@@ -1373,8 +1434,12 @@ export async function loadSchema(connectionId: string, reload?: boolean) {
       loading: true,
     });
 
-    const json = await api.getConnectionSchema(connectionId, reload);
-    const { error, data } = json;
+    const [{ error, data }, catalog] = await Promise.all([
+      api.getConnectionSchema(connectionId, reload),
+      api.get<{ databases: string[] }>(
+        `/api/connections/${encodeURIComponent(connectionId)}/databases`
+      ),
+    ]);
 
     if (error) {
       setSchemaState(connectionId, {
@@ -1422,6 +1487,7 @@ export async function loadSchema(connectionId: string, reload?: boolean) {
     setSchemaState(connectionId, {
       loading: false,
       connectionSchema: data,
+      databaseNames: catalog.data?.databases,
       error: undefined,
     });
 
@@ -1441,14 +1507,10 @@ export async function loadSchema(connectionId: string, reload?: boolean) {
   if (getState().getFocusedSession().connectionId !== connectionId) {
     return;
   }
-  const connectionSchema =
-    getState().schemaStates[connectionId]?.connectionSchema;
+  const { connectionSchema, databaseNames } =
+    getState().schemaStates[connectionId] ?? {};
 
-  if (connectionSchema?.schemas || connectionSchema?.tables) {
-    updateCompletions(connectionSchema);
-  } else {
-    updateCompletions({ schemas: [] });
-  }
+  updateCompletions(connectionSchema ?? { schemas: [] }, databaseNames);
 }
 
 export function toggleSchemaItem(connectionId: string, item: { id: string }) {

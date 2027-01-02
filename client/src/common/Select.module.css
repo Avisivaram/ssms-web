@@ -9,19 +9,18 @@
   -moz-appearance: none;
   -webkit-appearance: none;
   appearance: none;
-  background-color: #fff;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' fill='black'><polygon points='0,0 100,0 50,50'/></svg>"),
-    linear-gradient(to bottom, #ffffff 0%, #ffffff 100%);
-  background-repeat: no-repeat, repeat;
-  background-position: right 10px top 14px, 0 0;
-  background-size: 0.65em auto, 100%;
+  background-color: var(--surface);
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 10px top 14px;
+  background-size: 0.65em auto;
   font-variant: tabular-nums;
   -webkit-font-feature-settings: 'tnum';
   font-feature-settings: 'tnum', 'tnum';
   position: relative;
   height: 32px;
   padding: 4px 30px 4px 11px;
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--ink-color);
   font-size: 14px;
   line-height: 1.5;
   border: var(--border);
@@ -37,20 +36,19 @@
 *[dir='rtl'] .select,
 :root:lang(ar) .select,
 :root:lang(iw) .select {
-  background-position: left 0.7em top 14px, 0 0;
+  background-position: left 0.7em top 14px;
   padding: 0.6em 0.8em 0.5em 1.4em;
 }
 
 /* Disabled styles */
 .select:disabled,
 .select[aria-disabled='true'] {
-  color: graytext;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' fill='black'><polygon points='0,0 100,0 50,50'/></svg>"),
-    linear-gradient(to bottom, #eee 0%, #eee 100%);
+  color: var(--ink-disabled);
+  background-color: var(--surface-disabled);
 }
 .select:disabled:hover,
 .select[aria-disabled='true'] {
-  border-color: #aaa;
+  border-color: var(--border-color);
 }
 
 /* Other SQLPad styles */
@@ -60,7 +58,7 @@
   outline: 0;
   /* padding adjustment prevents added border from shifting text */
   padding: 3px 29px 3px 10px;
-  background-position: right 9px top 13px, 0 0;
+  background-position: right 9px top 13px;
 }
 
 .danger {
@@ -79,5 +77,5 @@
 }
 
 .danger::placeholder {
-  color: var(--secondary-color);
+  color: var(--error-color);
 }

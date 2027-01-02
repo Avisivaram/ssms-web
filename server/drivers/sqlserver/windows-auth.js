@@ -4,6 +4,7 @@ import {
   revokeDatabasePrincipalSql,
   scopeDatabaseSessionSql,
 } from './database-access.js';
+import { quoteIdentifier } from './sql-text.js';
 
 const ODBC_DRIVER = 'ODBC Driver 17 for SQL Server';
 
@@ -38,15 +39,20 @@ export function asOdbcConnection(connection) {
 }
 
 export default function windowsAuthDriver(odbc, openConnection) {
+  const masterConnection = (connection) =>
+    asOdbcConnection({ ...connection, database: 'master' });
+  const useDatabase = (client, database) =>
+    client.query(`USE ${quoteIdentifier(database || 'master')};`);
   const openForConnection = (connection) => {
-    if (!connection.databasePrincipal) return openConnection;
-    if (!openConnection) {
+    if (connection.databasePrincipal && !openConnection) {
       throw new Error(
         'Restricted database sessions require the native ODBC connector'
       );
     }
     return async (connectionString) => {
-      const native = await openConnection(connectionString);
+      const native = await (openConnection ?? odbc.openConnection)(
+        connectionString
+      );
       let cookie;
       const close = async () => {
         try {
@@ -65,6 +71,9 @@ export default function windowsAuthDriver(odbc, openConnection) {
         }
       };
       try {
+        await useDatabase(native, connection.database);
+        if (!connection.databasePrincipal) return native;
+
         const [scope] = await native.query(
           scopeDatabaseSessionSql(connection.databasePrincipal)
         );
@@ -92,10 +101,10 @@ export default function windowsAuthDriver(odbc, openConnection) {
   const runControl = (sql, connection) =>
     odbc.runQuery(
       sql,
-      asOdbcConnection(connection),
+      masterConnection(connection),
       undefined,
       undefined,
-      openConnection
+      openForConnection(connection)
     );
 
   return {
@@ -105,7 +114,7 @@ export default function windowsAuthDriver(odbc, openConnection) {
     supportsDatabaseGrants: Boolean(openConnection),
     async withImportTransaction(connection, work) {
       const session = new odbc.Client(
-        asOdbcConnection(connection),
+        masterConnection(connection),
         openForConnection(connection)
       );
       await session.connect();
@@ -183,23 +192,30 @@ export default function windowsAuthDriver(odbc, openConnection) {
     supportsDatabaseCatalog: () => true,
     getSchema: (connection) =>
       odbc.getSchema(
-        asOdbcConnection(connection),
+        masterConnection(connection),
         openForConnection(connection)
       ),
     runQuery: (sql, connection, onMessage, signal, capture) =>
       odbc.runQuery(
         sql,
-        asOdbcConnection(connection),
+        masterConnection(connection),
         onMessage,
         signal,
         openForConnection(connection),
         capture
       ),
     testConnection: (connection) =>
-      odbc.testConnection(asOdbcConnection(connection), openConnection),
+      odbc.testConnection(
+        masterConnection(connection),
+        openForConnection(connection)
+      ),
     Client: class extends odbc.Client {
       constructor(connection) {
-        super(asOdbcConnection(connection), openForConnection(connection));
+        super(masterConnection(connection), openForConnection(connection));
+      }
+
+      async changeDatabase(database) {
+        await useDatabase(this.client, database);
       }
     },
   };

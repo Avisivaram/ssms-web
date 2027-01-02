@@ -1,6 +1,7 @@
 import '../typedefs.js';
 import mustBeAdmin from '../middleware/must-be-admin.js';
 import mustBeAuthenticated from '../middleware/must-be-authenticated.js';
+import mustHaveConnectionAccess from '../middleware/must-have-connection-access.js';
 import wrap from '../lib/wrap.js';
 import express from 'express';
 import { auditOperation } from '../middleware/audit-operation.js';
@@ -123,6 +124,52 @@ router.post(
   auditOperation('open_session'),
   mustBeAuthenticated,
   wrap(createConnectionClient)
+);
+
+async function changeDatabase(req, res) {
+  const { models, config, params, user } = req;
+  const client = models.connectionClients.getOneById(params.connectionClientId);
+  if (!client?.isConnected()) return res.utils.notFound();
+  if (client.user.id !== user.id) return res.utils.forbidden();
+  if (!config.get('sqlServerOnly')) return res.utils.notFound();
+
+  const target = await models.getQueryConnection(req.body.connectionId, user);
+  if (!target) return res.utils.forbidden();
+  const { connection } = client;
+  // Never reuse a physical connection to cross an impersonation boundary or
+  // move to a different saved server connection.
+  if (
+    !models.connectionAccesses.hasFullDatabaseAccess(user) ||
+    connection.databasePrincipal ||
+    target.databasePrincipal ||
+    connection.driver !== 'sqlserver-windows' ||
+    target.driver !== connection.driver ||
+    (connection.baseConnectionId ?? connection.id) !==
+      (target.baseConnectionId ?? target.id)
+  ) {
+    return res.utils.data({ reconnectRequired: true });
+  }
+  if (!client.isConnected()) return res.utils.notFound();
+  if (client.activeQueries || client.pendingBatches || client.switchingDatabase) {
+    return res.utils.error('Wait for the current database operation to finish.');
+  }
+  try {
+    await client.changeDatabase(target);
+    return res.utils.data({
+      id: client.id,
+      name: client.connection.name,
+      connectedAt: client.connectedAt,
+      lastKeepAliveAt: client.lastKeepAliveAt,
+    });
+  } catch (error) {
+    return res.utils.error(error);
+  }
+}
+
+router.post(
+  '/api/connection-clients/:connectionClientId/database',
+  mustHaveConnectionAccess,
+  wrap(changeDatabase)
 );
 
 /**

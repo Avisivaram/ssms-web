@@ -17,7 +17,7 @@
 
 .title {
   margin: 0;
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-size: 24px;
   font-weight: 650;
   letter-spacing: -0.04em;
@@ -25,6 +25,9 @@
 }
 
 .actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: none;
   margin-left: auto;
 }
@@ -38,6 +41,6 @@
   overflow: hidden;
   border: var(--border);
   border-radius: var(--radius-panel);
-  background: white;
+  background: var(--surface);
   box-shadow: var(--panel-shadow);
 }

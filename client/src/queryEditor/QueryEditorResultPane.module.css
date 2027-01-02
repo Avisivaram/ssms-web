@@ -25,7 +25,7 @@
 
 .tabs button[aria-selected='true'] {
   border-bottom-color: var(--accent-color);
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-weight: 600;
 }
 
@@ -61,7 +61,7 @@
 
 .gridHeader {
   background: var(--surface-muted);
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   display: flex;
   align-items: center;
   gap: 12px;

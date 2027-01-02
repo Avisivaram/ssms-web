@@ -6,6 +6,7 @@ import React, { useEffect, useState } from 'react';
 import Button from '../common/Button';
 import ButtonLink from '../common/ButtonLink';
 import Input from '../common/Input';
+import Select from '../common/Select';
 import { api } from '../utilities/api';
 import { APP_NAME } from '../app-name';
 import useAppContext from '../utilities/use-app-context';
@@ -33,6 +34,8 @@ function SignIn() {
       const response = await api.post('/api/signin', {
         userId: form.get('userId'),
         password: form.get('password'),
+        authMethod:
+          form.get('authMethod') ?? (config?.ldapConfigured ? 'ldap' : 'local'),
       });
       if (response.error) {
         setError(
@@ -63,6 +66,15 @@ function SignIn() {
     <AuthLayout title="Sign in">
       {showCredentials && (
         <form className={styles.form} onSubmit={signIn}>
+          {config.ldapConfigured && config.localAuthConfigured && (
+            <label className={styles.field} htmlFor="signin-method">
+              Sign-in method
+              <Select id="signin-method" name="authMethod" defaultValue="ldap">
+                <option value="ldap">Directory (LDAP)</option>
+                <option value="local">Local account</option>
+              </Select>
+            </label>
+          )}
           <label className={styles.field} htmlFor="signin-username">
             User ID
             <Input

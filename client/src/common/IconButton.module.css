@@ -14,10 +14,10 @@
   padding: 4px;
   font-size: 14px;
   border-radius: var(--radius-control);
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--ink-color);
   background-color: transparent;
   border: none;
-  border-color: rgb(217, 217, 217);
+  border-color: var(--border-color);
   flex: 0 0 auto;
   width: 32px;
   height: 32px;
@@ -33,33 +33,33 @@
 }
 
 .btn:hover {
-  color: var(--primary-light-color);
+  color: var(--link-hover);
 }
 
 .btn:active {
-  color: var(--primary-dark-color);
+  color: var(--link-hover);
 }
 
 .btn:disabled,
 .btn[disabled] {
-  color: rgba(0, 0, 0, 0.25);
-  background-color: #eee;
+  color: var(--ink-disabled);
+  background-color: var(--surface-disabled);
 }
 
 .btn[disabled]:hover {
   border: none;
-  color: rgba(0, 0, 0, 0.25);
-  background-color: #eee;
+  color: var(--ink-disabled);
+  background-color: var(--surface-disabled);
 }
 
 .danger:hover,
 .danger:focus {
-  color: var(--secondary-color);
+  color: var(--error-color);
   border: 2px solid var(--secondary-color);
 }
 
 .danger:active {
-  color: var(--secondary-dark-color);
+  color: var(--error-color);
   border: 2px solid var(--secondary-dark-color);
 }
 

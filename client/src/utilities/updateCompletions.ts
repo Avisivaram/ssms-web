@@ -39,7 +39,7 @@ function debug(...args: any) {
 // 1) A dotted-suggestion (eg `schema.table.` or `tablename.` for columns)
 // 2) An initial suggestion (user only has entered some keys, and preceding token has no dot)
 
-type CompletionType = 'schema' | 'table' | 'column';
+type CompletionType = 'database' | 'schema' | 'table' | 'column';
 
 /**
  * AceCompletion is the object format expected by Ace editor
@@ -77,7 +77,10 @@ function unquoteSqlServerIdentifiers(sql: string) {
  * Updates global completions for ace editors in use.
  * @param  connectionSchema
  */
-function updateCompletions(connectionSchema: ConnectionSchema) {
+function updateCompletions(
+  connectionSchema: ConnectionSchema,
+  databaseNames: string[] = []
+) {
   debug('updating completions');
   debug(connectionSchema);
 
@@ -85,7 +88,16 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
     return;
   }
 
-  const initialTableWantedSuggestions: AceCompletion[] = [];
+  const databaseSuggestions: AceCompletion[] = databaseNames.map((name) => ({
+    id: name,
+    type: 'database',
+    name: name.toLowerCase(),
+    caption: name,
+    value: quoteSqlServerIdentifier(name),
+    score: 0,
+    meta: 'database',
+  }));
+  const initialTableWantedSuggestions = [...databaseSuggestions];
   const tablesBySchema: Record<string, AceCompletion[]> = {};
 
   const tablesById: Record<string, AceCompletion> = {};
@@ -193,7 +205,7 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
     'gi'
   );
 
-  const keywordsRegex = /\b(from|join|select|where|group|having|on)\b/gi;
+  const keywordsRegex = /\b(from|join|select|where|group|having|on|use)\b/gi;
 
   const tableWantedKeywords = new Set(['from', 'join']);
   const columnWantedKeywords = new Set([
@@ -241,6 +253,9 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
             priorKeyword = mostRecentKeyword;
             wanted = 'TABLE';
           }
+          if (mostRecentKeyword === 'use') {
+            wanted = 'DATABASE';
+          }
           r = 0;
           break;
         }
@@ -256,6 +271,10 @@ function updateCompletions(connectionSchema: ConnectionSchema) {
       const dottedIdentifier = qualifier
         ? unquoteSqlServerIdentifiers(qualifier.slice(0, -1)).toLowerCase()
         : undefined;
+
+      if (wanted === 'DATABASE') {
+        return callback(null, dottedIdentifier ? [] : databaseSuggestions);
+      }
 
       // If could not derive what is wanted do not send suggestions
       if (wanted === '') {

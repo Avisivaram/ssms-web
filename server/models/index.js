@@ -12,6 +12,14 @@ import Tags from './tags.js';
 import Users from './users.js';
 import UserGroups from './user-groups.js';
 import drivers from '../drivers/index.js';
+import { v5 as uuidv5 } from 'uuid';
+import ConnectionClient from '../lib/connection-client.js';
+
+const databaseTargetPrefix = 'sql-db:';
+
+function databaseTargetId(connectionId, database) {
+  return `${databaseTargetPrefix}${uuidv5(database, uuidv5.URL)}:${connectionId}`;
+}
 
 /**
  * Models today is a perhaps best thought of as a data-access-layer
@@ -33,6 +41,7 @@ import drivers from '../drivers/index.js';
  */
 class Models {
   constructor(sequelizeDb, config) {
+    this.config = config;
     this.sequelizeDb = sequelizeDb;
     this.statements = new Statements(sequelizeDb, config);
     this.auditEvents = new AuditEvents(sequelizeDb);
@@ -58,14 +67,83 @@ class Models {
     this.users = new Users(sequelizeDb, config, this.userGroups);
   }
 
+  async listDatabaseTargets(summary, user) {
+    if (!['sqlserver', 'sqlserver-windows'].includes(summary.driver)) {
+      return [summary];
+    }
+    const connection = await this.connections.findOneById(summary.id);
+    if (!connection) return [summary];
+    const client = new ConnectionClient(connection, user);
+    const { databases } = await client.getDatabaseCatalog();
+    return [
+      { ...summary, name: client.connection.database || summary.name },
+      ...databases
+        .filter((database) => database !== client.connection.database)
+        .map((database) => ({
+          ...summary,
+          id: databaseTargetId(summary.id, database),
+          name: database,
+          editable: false,
+        })),
+    ];
+  }
+
+  async getChangedDatabaseTarget(connection, database, user) {
+    if (database === connection.database) return undefined;
+    const base = await this.connections.findOneById(
+      connection.baseConnectionId ?? connection.id
+    );
+    if (!base) return undefined;
+    const targets = await this.listDatabaseTargets(base, user);
+    const target =
+      targets.find(({ name }) => name === database) ??
+      targets.find(({ name }) => name.toLowerCase() === database.toLowerCase());
+    if (!target || target.id === connection.id) return undefined;
+    return {
+      id: target.id,
+      name: target.name,
+      database: target.name,
+      baseConnectionId: base.id,
+    };
+  }
+
   async getQueryConnection(connectionId, user) {
+    if (
+      typeof connectionId === 'string' &&
+      connectionId.startsWith(databaseTargetPrefix)
+    ) {
+      if (
+        !this.config.get('sqlServerOnly') ||
+        !this.connectionAccesses.hasFullDatabaseAccess(user)
+      ) {
+        return undefined;
+      }
+      const baseId = connectionId.slice(databaseTargetPrefix.length + 37);
+      const connection = await this.connections.findOneById(baseId);
+      if (!['sqlserver', 'sqlserver-windows'].includes(connection?.driver)) {
+        return undefined;
+      }
+      const client = new ConnectionClient(connection, user);
+      const { databases } = await client.getDatabaseCatalog();
+      const database = databases.find(
+        (name) => databaseTargetId(baseId, name) === connectionId
+      );
+      if (!database) return undefined;
+      return {
+        ...connection,
+        id: connectionId,
+        baseConnectionId: baseId,
+        name: database,
+        database,
+        literalDatabase: true,
+      };
+    }
     if (
       !this.connectionAccesses.usesDatabaseGrants() ||
       this.connectionAccesses.hasFullDatabaseAccess(user)
     ) {
       return this.connections.findOneById(connectionId);
     }
-    if (!user || user.disabled) return undefined;
     if (!user || user.disabled) return undefined;
     const grant = await this.connectionAccesses.findActiveForConnectionAndUser(
       connectionId,

@@ -27,7 +27,7 @@
 }
 
 .activeTab {
-  background: white;
+  background: var(--surface);
   border-color: var(--primary-color-30);
   box-shadow: inset 0 -2px var(--accent-color);
 }
@@ -58,7 +58,7 @@
 }
 
 .activeTab .label {
-  color: var(--primary-darkest-color);
+  color: var(--heading-color);
   font-weight: 600;
 }
 
@@ -71,7 +71,7 @@
 
 .label:hover,
 .iconButton:not(:disabled):hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--surface-hover);
 }
 
 .label:focus-visible,

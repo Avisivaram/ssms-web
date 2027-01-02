@@ -1,3 +1,4 @@
+import escapeRegExp from 'lodash/escapeRegExp';
 import { ConnectionSchema, SchemaTable } from '../types';
 import { ExpandedMap } from '../stores/editor-store';
 import searchSchemaInfo from './searchSchemaInfo';
@@ -17,6 +18,7 @@ export interface SchemaListItem {
   description?: string;
   dataType?: string;
   hasChildren?: boolean;
+  isExpanded?: boolean;
   level: number;
 }
 
@@ -38,9 +40,12 @@ export default function getSchemaList(
   expanded: ExpandedMap,
   search: string,
   databases: string[],
-  databaseSchemas: ReadonlyMap<string, DatabaseSchemaState>
+  databaseSchemas: ReadonlyMap<string, DatabaseSchemaState>,
+  searchExpanded: ExpandedMap = {}
 ) {
   const items: SchemaListItem[] = [];
+  const isExpanded = (id: string, revealMatches = false) =>
+    searchExpanded[id] ?? (revealMatches || Boolean(expanded[id]));
 
   function addTables(
     tables: SchemaTable[],
@@ -58,9 +63,10 @@ export default function getSchemaList(
         name: table.name,
         description: table.description,
         hasChildren: !databaseScoped && table.columns.length > 0,
+        isExpanded: !databaseScoped && isExpanded(id),
         level,
       });
-      if (!databaseScoped && expanded[id]) {
+      if (!databaseScoped && isExpanded(id)) {
         for (const column of table.columns) {
           const columnPath = [...path, column.name];
           items.push({
@@ -77,19 +83,25 @@ export default function getSchemaList(
     }
   }
 
-  function addFolder(name: string, schemaPath: string[]) {
+  function addFolder(name: string, schemaPath: string[], revealMatches: boolean) {
     const id = `${itemId(schemaPath, true)}:${name}`;
+    const open = isExpanded(id, revealMatches);
     items.push({
       type: 'folder',
       id,
       path: [],
       name,
+      isExpanded: open,
       level: schemaPath.length,
     });
-    return expanded[id];
+    return open;
   }
 
-  function addSchema(schema: ConnectionSchema, database?: string) {
+  function addSchema(
+    schema: ConnectionSchema,
+    database?: string,
+    revealMatches = false
+  ) {
     const databaseScoped = database !== undefined;
     const parent = databaseScoped ? [database] : [];
     for (const entry of schema.schemas || []) {
@@ -102,14 +114,18 @@ export default function getSchemaList(
         name: entry.name,
         description: entry.description,
         hasChildren: Boolean(entry.tables.length || entry.procedures?.length),
+        isExpanded: isExpanded(id, revealMatches),
         level: parent.length,
       });
-      if (!expanded[id]) continue;
+      if (!isExpanded(id, revealMatches)) continue;
       if (databaseScoped) {
-        if (entry.tables.length && addFolder('Tables', path)) {
+        if (entry.tables.length && addFolder('Tables', path, revealMatches)) {
           addTables(entry.tables, path, path.length + 1, true);
         }
-        if (entry.procedures?.length && addFolder('Stored procedures', path)) {
+        if (
+          entry.procedures?.length &&
+          addFolder('Stored procedures', path, revealMatches)
+        ) {
           for (const name of entry.procedures) {
             const procedurePath = [...path, name];
             items.push({
@@ -135,6 +151,8 @@ export default function getSchemaList(
     return items;
   }
 
+  const searchTerm = search.toLowerCase();
+  const literalSearch = escapeRegExp(search);
   for (const name of databases) {
     const state = databaseSchemas.get(name);
     const browserSchema = state?.schema && {
@@ -145,24 +163,34 @@ export default function getSchemaList(
         }))
         .filter((entry) => entry.tables.length || entry.procedures?.length),
     };
-    const nameMatches = name.toLowerCase().includes(search.toLowerCase());
-    const schema =
-      browserSchema &&
-      (nameMatches
-        ? browserSchema
-        : searchSchemaInfo(browserSchema, search, { includeColumns: false }));
-    const hasMatches = Boolean(schema?.schemas?.length);
-    if (!nameMatches && state?.schema && !hasMatches) {
+    const nameMatches = name.toLowerCase().includes(searchTerm);
+    const filteredSchema =
+      searchTerm && browserSchema
+        ? searchSchemaInfo(browserSchema, literalSearch, {
+            includeColumns: false,
+          })
+        : undefined;
+    const revealMatches = Boolean(filteredSchema?.schemas?.length);
+    if (!nameMatches && !revealMatches) {
       continue;
     }
+    const schema = revealMatches ? filteredSchema : browserSchema;
 
     const id = databaseId(name);
-    items.push({ type: 'database', id, path: [name], name, level: 0 });
-    if (!expanded[id]) {
+    const open = isExpanded(id, revealMatches);
+    items.push({
+      type: 'database',
+      id,
+      path: [name],
+      name,
+      level: 0,
+      isExpanded: open,
+    });
+    if (!open) {
       continue;
     }
-    if (schema && hasMatches) {
-      addSchema(schema, name);
+    if (schema?.schemas?.length) {
+      addSchema(schema, name, revealMatches);
     } else {
       items.push({
         type: 'status',

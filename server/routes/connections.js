@@ -69,6 +69,19 @@ async function listConnections(req, res) {
       connections = connections.filter((e) => access.has(e.id));
     }
   }
+  if (fullAccess && req.query.editor === '1' && req.config.get('sqlServerOnly')) {
+    const targets = await Promise.all(
+      connections.map(async (connection) => {
+        try {
+          return await models.listDatabaseTargets(connection, req.user);
+        } catch {
+          // A server that is offline must not hide its saved connection.
+          return [connection];
+        }
+      })
+    );
+    connections = targets.flat();
+  }
   return res.utils.data(connections);
 }
 

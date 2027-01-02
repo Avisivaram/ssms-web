@@ -1,13 +1,26 @@
 /* variables
 ============================================================================ */
 :root {
+  color-scheme: light;
   --font-ui: Geist, system-ui, 'Segoe UI', sans-serif;
   --font-code: 'Geist Mono', 'Cascadia Mono', Consolas, Menlo, monospace;
   --ink-color: #23364d;
+  --heading-color: #102a4c;
+  --ink-muted: #5b6b80;
+  --ink-disabled: #64758a;
+  --surface: #fff;
   --surface-muted: #f4f7fb;
+  --surface-hover: #ebf1f8;
+  --surface-disabled: #e9edf3;
+  --surface-error: #fff2f4;
+  --surface-code: #faf8f0;
   --toolbar-bg-color: #eaf0f8;
   --table-alt-row-bg-color: #f5f8fc;
   --border-color: #ccd7e5;
+  --selected-bg-color: #d6e5fa;
+  --link-color: #164d86;
+  --link-hover: #103d70;
+  --select-arrow: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' fill='black'><polygon points='0,0 100,0 50,50'/></svg>");
 
   --primary-color: #164d86;
   --primary-dark-color: #103d70;
@@ -45,6 +58,37 @@
     0px 24px 38px 3px rgba(0, 0, 0, 0.14), 0px 9px 46px 8px rgba(0, 0, 0, 0.12);
 }
 
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink-color: #dbe4f2;
+  --heading-color: #f0f5ff;
+  --ink-muted: #a6b7ce;
+  --ink-disabled: #8496ad;
+  --surface: #182437;
+  --surface-muted: #111a2a;
+  --surface-hover: #23354e;
+  --surface-disabled: #243044;
+  --surface-error: #392333;
+  --surface-code: #202e44;
+  --toolbar-bg-color: #1d2b40;
+  --table-alt-row-bg-color: #1c2a40;
+  --border-color: #3a4d68;
+  --selected-bg-color: #294363;
+  --link-color: #9bc7ff;
+  --link-hover: #c0dcff;
+  --select-arrow: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='100' height='100' fill='white'><polygon points='0,0 100,0 50,50'/></svg>");
+  --primary-color: #275b96;
+  --primary-dark-color: #153458;
+  --primary-light-color: #336ba6;
+  --primary-darkest-color: #0b1628;
+  --primary-focus: #83b9ff;
+  --primary-color-30: rgb(131 185 255 / 30%);
+  --primary-color-90: rgb(75 128 181 / 90%);
+  --accent-color: #df4f66;
+  --error-color: #ff9bad;
+  --panel-shadow: 0 12px 38px #0004;
+}
+
 /* core styles
 ============================================================================ */
 body {
@@ -54,12 +98,12 @@ body {
 }
 
 a {
-  color: var(--primary-color);
+  color: var(--link-color);
 }
 a:hover,
 a:active,
 a:focus {
-  color: var(--primary-dark-color);
+  color: var(--link-hover);
   text-decoration: none;
 }
 
@@ -90,6 +134,14 @@ input {
 
 [data-reach-dialog-content] {
   z-index: 9000 !important;
+  background: var(--surface);
+}
+
+[data-reach-menu-list],
+[data-reach-menu-items] {
+  color: var(--ink-color);
+  background: var(--surface);
+  border-color: var(--border-color);
 }
 
 [data-reach-dialog-overlay] {

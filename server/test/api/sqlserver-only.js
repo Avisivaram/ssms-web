@@ -3,6 +3,7 @@ import { setTimeout } from 'node:timers/promises';
 import xlsx from 'node-xlsx';
 import request from 'supertest';
 import drivers from '../../drivers/index.js';
+import ConnectionClient from '../../lib/connection-client.js';
 import DatabaseSessionLostError from '../../lib/database-session-lost-error.js';
 import TestUtils from '../utils.js';
 
@@ -11,6 +12,77 @@ describe('SQL Server-only mode', function () {
 
   before(function () {
     return utils.init(true);
+  });
+
+  it('offers catalog databases as editor targets without exposing them to editors without access', async function () {
+    const base = await utils.post('admin', '/api/connections', {
+      name: 'Catalog target test',
+      driver: 'sqlserver',
+      data: { host: 'localhost', database: 'master' },
+    });
+    const getDatabaseCatalog = ConnectionClient.prototype.getDatabaseCatalog;
+    ConnectionClient.prototype.getDatabaseCatalog = async function () {
+      return {
+        databases: this.connection.id === base.id ? ['master', 'Sales'] : [],
+      };
+    };
+    const client = new ConnectionClient(
+      await utils.models.connections.findOneById(base.id),
+      utils.users.admin
+    );
+    let currentDatabase = 'master';
+    client.client = {
+      async runQuery(sql) {
+        if (sql === 'USE [Sales]') currentDatabase = 'Sales';
+        if (sql === 'USE [Missing]') throw new Error('Database does not exist');
+        return { rows: [{ current_database: currentDatabase }] };
+      },
+      async disconnect() {},
+    };
+    const clients = utils.models.connectionClients;
+    clients.connectionClients.push(client);
+    const run = async (connectionId, batchText) => {
+      let batch = await utils.post('admin', '/api/batches', {
+        connectionId,
+        connectionClientId: client.id,
+        batchText,
+      });
+      for (let i = 0; i < 20 && batch.status === 'started'; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        batch = await utils.get('admin', `/api/batches/${batch.id}`);
+      }
+      return batch;
+    };
+    try {
+      const targets = await utils.get('admin', '/api/connections?editor=1');
+      assert.strictEqual(targets.find(({ id }) => id === base.id).name, 'master');
+      const sales = targets.find(({ name }) => name === 'Sales');
+      assert.ok(sales);
+      const resolved = await utils.models.getQueryConnection(
+        sales.id,
+        utils.users.admin
+      );
+      assert.strictEqual(resolved.database, 'Sales');
+      assert.strictEqual(resolved.host, 'localhost');
+      assert.strictEqual(
+        await utils.models.getQueryConnection(sales.id, utils.users.editor),
+        undefined
+      );
+      const saved = await utils.get('admin', '/api/connections');
+      assert.ok(!saved.some(({ id }) => id === sales.id));
+      const changed = await run(base.id, 'USE [Sales];');
+      assert.strictEqual(changed.status, 'finished');
+      assert.strictEqual(changed.selectedConnectionId, sales.id);
+      assert.strictEqual(clients.getOneById(client.id), client);
+      const unchanged = await run(sales.id, 'USE [Missing];');
+      assert.strictEqual(unchanged.status, 'error');
+      assert.strictEqual(unchanged.selectedConnectionId, null);
+      assert.strictEqual(client.connection.id, sales.id);
+    } finally {
+      ConnectionClient.prototype.getDatabaseCatalog = getDatabaseCatalog;
+      await clients.disconnectForId(client.id);
+      await utils.models.connections.removeOneById(base.id);
+    }
   });
 
   it('keeps SQL Server declarations and their references in a single request', async function () {
